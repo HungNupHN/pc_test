@@ -1,0 +1,52 @@
+# BenchLab Pro - Lab Reproducibility Version Policy
+# - telemetry / frametime tools: "latest" (always support newest CPUs/GPUs)
+# - benchmark scoring tools: "pinned" (consistent scores across machines & months)
+
+tools:
+  # --- ALWAYS LATEST (Sensors & Frametime) ---
+  hwinfo64:
+    policy: latest
+  lhm:
+    policy: latest
+  presentmon:
+    policy: latest
+  batterymon:
+    policy: latest
+
+  # --- PINNED / LTS (Fair Cross-Machine Comparison) ---
+  cinebench_r23:
+    policy: pinned
+    pinned_version: "23.200"
+  cinebench_2024:
+    policy: pinned
+    pinned_version: "2024.1.0"
+  geekbench6:
+    policy: pinned
+    pinned_version: "6.4.0"
+  sevenzip:
+    policy: pinned
+    pinned_version: "24.09"
+  fio:
+    policy: pinned
+    pinned_version: "3.38"
+  crystaldiskmark:
+    policy: pinned
+    pinned_version: "8.0.5"
+  furmark2:
+    policy: pinned
+    pinned_version: "2.4.3.0"
+  gravitymark:
+    policy: pinned
+    pinned_version: "1.89"
+  blender:
+    policy: pinned
+    pinned_version: "5.3.0"   # Blender 5.3 (Standard Lab Baseline)
+  ffmpeg:
+    policy: pinned
+    pinned_version: "7.1"
+  llama_bench:
+    policy: pinned
+    pinned_version: "b4120"
+  pugetbench_creators:
+    policy: pinned
+    pinned_version: "1.4.50"

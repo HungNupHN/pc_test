@@ -1,0 +1,7 @@
+# Default tool path overrides and discovery roots
+tools:
+  batterymon:
+    paths:
+      - 'C:\Program Files (x86)\BatteryMon\BatteryMon.exe'
+      - 'C:\Program Files\BatteryMon\BatteryMon.exe'
+      - '{TOOLS_DIR}\batterymon\BatteryMon.exe'

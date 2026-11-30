@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BenchLab Pro — Hardware, Display &amp; Battery Benchmark Suite</title>
+  <link rel="stylesheet" href="/static/css/uPlot.min.css" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=26" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar Navigation -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">BL</div>
+        <div>
+          <div class="brand-title">BenchLab Pro</div>
+          <div class="brand-sub" id="modeBadge">Connecting...</div>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-view="dashboard">
+          <span>1. Chuẩn bị &amp; Môi trường</span>
+        </button>
+        <button class="nav-item" data-view="perf">
+          <span>2. Performance Benchmark</span>
+        </button>
+        <button class="nav-item" data-view="display">
+          <span>3. Display &amp; Color Lab</span>
+        </button>
+        <button class="nav-item" data-view="network">
+          <span>4. Connectivity &amp; Latency</span>
+        </button>
+        <button class="nav-item" data-view="monitor">
+          <span>5. Live Execution Monitor</span>
+        </button>
+        <button class="nav-item" data-view="results">
+          <span>6. Results &amp; Runs</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="ws-indicator">
+          <span class="dot" id="wsDot"></span>
+          <span id="wsStatusText">WS: Connecting</span>
+        </div>
+        <div class="hotkey-box">
+          <div class="hotkey-label">Global Emergency Stop</div>
+          <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F12</kbd>
+        </div>
+        <div class="control-dock">
+          <button class="ctrl-btn ctrl-play" id="btnPauseRun" title="Play / Pause / Resume">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            <span class="ctrl-label">PLAY</span>
+          </button>
+          <button class="ctrl-btn ctrl-stop" id="btnEmergencyStop" title="Emergency Stop (Ctrl+Shift+F12)">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
+            <span class="ctrl-label">STOP</span>
+          </button>
+          <button class="ctrl-btn ctrl-util" id="btnRestartServer" title="Restart App">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            <span class="ctrl-label">Restart</span>
+          </button>
+          <button class="ctrl-btn ctrl-util" id="btnShutdownServer" title="Tắt Server">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+            <span class="ctrl-label">Tắt</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-content">
+      <header class="topbar">
+        <div>
+          <h1 id="pageTitle">1. Chuẩn bị &amp; Môi trường Lab</h1>
+          <div class="path-preview">Output: <code id="runPathPreview">runs/...</code></div>
+        </div>
+        <div class="topbar-status">
+          <span class="pill pill-neutral" id="runStatePill">IDLE</span>
+          <span class="pill pill-info" id="profilePill">Profile: idle</span>
+        </div>
+      </header>
+
+      <!-- VIEW 1: DASHBOARD & PRE-FLIGHT CHECK -->
+      <section class="view active" id="view-dashboard">
+        <div class="card alias-bar">
+          <div class="field-group">
+            <label for="inputMachineAlias">Tên gợi nhớ máy (Machine Alias)</label>
+            <input id="inputMachineAlias" type="text" placeholder="VD: ASUS_ROG_G16_Lab01" />
+          </div>
+          <div class="field-group">
+            <label for="inputRunTag">Nhãn lần chạy (Run Tag)</label>
+            <input id="inputRunTag" type="text" value="AC_BestPerf" placeholder="AC_BestPerf / DC_Battery_150nits" />
+          </div>
+          <button class="btn-primary" id="btnSaveAlias">Áp dụng tên thư mục</button>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <h2>Cấu hình phần cứng (Hardware Probe)</h2>
+            <div class="spec-list" id="hardwareSpecs">Đang tải...</div>
+          </div>
+
+          <div class="card">
+            <h2>Pre-flight Check (Kiểm tra môi trường Lab)</h2>
+            <div class="preflight-list" id="preflightList">Đang tải...</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-row">
+            <h2>Hành động Nhanh Môi trường Lab (Security &amp; UAC)</h2>
+            <span class="pill pill-info" id="avSummaryPill">Antivirus: ...</span>
+          </div>
+          <div class="inline-controls">
+            <button class="btn-primary" id="btnRecheckLab">Kiểm tra Môi trường Lab</button>
+            <button class="btn-secondary" id="btnOpenSecurity">Mở App Security (Tắt Quét Virus)</button>
+            <button class="btn-secondary" id="btnOpenUac">Mở User Account Control (UAC)</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Console Execution Log</h2>
+          <div class="console-box" id="consoleLogDash"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: PERFORMANCE BENCHMARK (3 SUBTABS: TOOL READINESS, SYNTHETIC, REAL-WORLD + UNIFIED PLAY BAR) -->
+      <section class="view" id="view-perf">
+        <div class="card run-toolbar" id="sharedRunToolbar">
+          <div class="inline-controls">
+            <label title="Dừng bài test khi đạt số vòng tối đa HOẶC chạm giới hạn phút (điều kiện nào đến trước)">
+              Max Loops: <input type="number" id="inputLoops" value="3" min="1" max="20" />
+            </label>
+            <label title="Ví dụ 10p hoặc 3 lần: máy mạnh chạy 3 lần (~3p), máy yếu chạy >10p thì dừng sau 1 lần">
+              Max Time (phút): <input type="number" id="inputMaxMinutes" value="10" min="1" max="120" />
+            </label>
+            <label>Cooldown (°C): <input type="number" id="inputCooldown" value="52" min="35" max="75" /></label>
+            <label class="toggle-label">
+              <input type="checkbox" id="chkVisualGuiMode" />
+              <span>GUI Visual (YouTube)</span>
+            </label>
+          </div>
+          <div class="inline-controls">
+            <span class="pill pill-neutral" id="selectedCountPill">Đã chọn: 0 bài</span>
+            <button class="btn-secondary" id="btnClearSelection">Bỏ chọn</button>
+          </div>
+        </div>
+
+        <div class="subtab-bar">
+          <button class="subtab-btn" data-subtab="tools">1. Kho Công cụ (<span id="swReadyCount">0/0</span>)</button>
+          <button class="subtab-btn active" data-subtab="synthetic">2. Synthetic Benchmark</button>
+          <button class="subtab-btn" data-subtab="realworld">3. Real-World (Work &amp; Game)</button>
+        </div>
+
+        <!-- SUBTAB 2.1: KHO CÔNG CỤ & TRẠNG THÁI -->
+        <div class="subtab-pane" id="subtab-tools">
+          <div class="card">
+            <div class="section-row">
+              <h2>Kho Công cụ Benchmark &amp; Telemetry Readiness</h2>
+              <div class="inline-controls">
+                <span class="pill pill-info" id="swSummaryPill">Đang quét...</span>
+                <button class="btn-secondary" id="btnRefreshSoftware">Quét lại</button>
+                <button class="btn-success" id="btnInstallAllMissing">Cài tất cả phần mềm tự động</button>
+              </div>
+            </div>
+            <div class="sw-table-wrap">
+              <table class="run-table sw-table">
+                <thead>
+                  <tr>
+                    <th>Phần mềm / Tool</th>
+                    <th>Nhóm</th>
+                    <th>Phiên bản</th>
+                    <th class="col-path">Đường dẫn</th>
+                    <th style="width:96px;text-align:center;">Hành động</th>
+                  </tr>
+                </thead>
+                <tbody id="softwareTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- SUBTAB 2.2: SYNTHETIC BENCHMARK -->
+        <div class="subtab-pane active" id="subtab-synthetic">
+          <div class="card">
+            <h2>Presets Synthetic &amp; Pin</h2>
+            <div class="preset-grid" id="presetGridSynthetic"></div>
+          </div>
+          <div class="card">
+            <h2>Danh sách Synthetic Benchmark (CPU · Storage · Full GPU/3DMark · Pin)</h2>
+            <div class="test-groups" id="testGroupsSynthetic"></div>
+          </div>
+        </div>
+
+        <!-- SUBTAB 2.3: REAL-WORLD (WORK & GAME) -->
+        <div class="subtab-pane" id="subtab-realworld">
+          <div class="card">
+            <h2>Presets Real-World</h2>
+            <div class="preset-grid" id="presetGridRealWorld"></div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <h2>Cột 1: Work (Office · Media · Creator · AI)</h2>
+              <div class="test-groups" id="testGroupsWork"></div>
+            </div>
+
+            <div class="card">
+              <h2>Cột 2: Gaming Benchmark (PresentMon v2)</h2>
+              <div class="game-matrix">
+                <div class="matrix-title">Cấu hình Setting Game sẽ áp dụng</div>
+                <div class="matrix-row">
+                  <span class="matrix-label">Độ phân giải (chọn nhiều):</span>
+                  <div class="matrix-checks">
+                    <label class="chip-check"><input type="checkbox" class="game-res-cb" value="1080p" checked /> 1080p (FHD)</label>
+                    <label class="chip-check"><input type="checkbox" class="game-res-cb" value="1440p" /> 1440p (QHD)</label>
+                    <label class="chip-check"><input type="checkbox" class="game-res-cb" value="4K" /> 4K (UHD)</label>
+                  </div>
+                </div>
+                <div class="matrix-grid">
+                  <div class="field-group">
+                    <label for="selRayTracing">Ray Tracing (RTX)</label>
+                    <select id="selRayTracing">
+                      <option value="off">Tắt (Rasterization)</option>
+                      <option value="on">Bật (Ray Tracing On)</option>
+                      <option value="both">Chạy cả 2 (Off + On)</option>
+                    </select>
+                  </div>
+                  <div class="field-group">
+                    <label for="selUpscaler">Upscaling (DLSS / FSR / XeSS)</label>
+                    <select id="selUpscaler">
+                      <option value="auto">Auto theo GPU (RTX→DLSS / AMD &amp; cũ→FSR)</option>
+                      <option value="native">Native (Tắt Upscale)</option>
+                      <option value="dlss">NVIDIA DLSS (Quality)</option>
+                      <option value="fsr">AMD FSR 2/3 (Quality)</option>
+                      <option value="xess">Intel XeSS (Quality)</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="matrix-row">
+                  <label class="toggle-label">
+                    <input type="checkbox" id="chkFrameGen" />
+                    <span>Bật Frame Generation (DLSS FG / FSR 3 FG — nếu GPU hỗ trợ)</span>
+                  </label>
+                </div>
+              </div>
+              <div class="test-groups" id="testGroupsGame"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: DISPLAY & COLOR LAB (FUTURE MODULE PLACEHOLDER) -->
+      <section class="view" id="view-display">
+        <div class="card">
+          <div class="section-row">
+            <h2>3. Display &amp; Color Calibration Lab</h2>
+            <span class="badge badge-warn">Kiến trúc mở — Giai đoạn sau</span>
+          </div>
+          <p class="pf-detail" style="display:block;font-size:13px;margin-bottom:14px;">
+            Phân hệ đo đạc màn hình chuyên sâu chuẩn RTINGS / Notebookcheck (hỗ trợ Colorimeter SpyderX / X-Rite i1Display + Camera/Photodiode):
+          </p>
+          <div class="preset-grid">
+            <div class="preset-card">
+              <div class="preset-title">Color Gamut &amp; Delta-E</div>
+              <div class="preset-desc">Đo độ phủ sRGB / DCI-P3 / AdobeRGB, sai lệch màu Delta-E 2000 &amp; Gamma 2.2.</div>
+            </div>
+            <div class="preset-card">
+              <div class="preset-title">Brightness, Contrast &amp; HDR</div>
+              <div class="preset-desc">Độ sáng tối đa SDR/HDR (10% &amp; 100% window), Black level và tỷ lệ tương phản.</div>
+            </div>
+            <div class="preset-card">
+              <div class="preset-title">PWM Flicker &amp; Response Time</div>
+              <div class="preset-desc">Tần số PWM dimming ở các mức sáng và tốc độ phản hồi điểm ảnh GtG (ms).</div>
+            </div>
+            <div class="preset-card">
+              <div class="preset-title">Panel Uniformity &amp; VRR</div>
+              <div class="preset-desc">Độ đồng đều 9 vùng màn hình, kiểm tra hở sáng và dải tần số quét biến thiên (VRR).</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: CONNECTIVITY, I/O & SYSTEM LATENCY (FUTURE MODULE PLACEHOLDER) -->
+      <section class="view" id="view-network">
+        <div class="card">
+          <div class="section-row">
+            <h2>4. Connectivity, I/O &amp; System Latency Lab</h2>
+            <span class="badge badge-warn">Kiến trúc mở — Giai đoạn sau</span>
+          </div>
+          <p class="pf-detail" style="display:block;font-size:13px;margin-bottom:14px;">
+            Phân hệ kiểm thử tốc độ kết nối không dây, cổng vật lý tốc độ cao và độ trễ hệ thống:
+          </p>
+          <div class="preset-grid">
+            <div class="preset-card">
+              <div class="preset-title">Wi-Fi 6E / 7 (iperf3 LAN)</div>
+              <div class="preset-desc">Đo băng thông Upload/Download thực tế 6GHz/5GHz, Jitter và độ ổn định sóng.</div>
+            </div>
+            <div class="preset-card">
+              <div class="preset-title">Bluetooth &amp; Audio Latency</div>
+              <div class="preset-desc">Đo độ trễ Bluetooth LE Audio / AAC / aptX và kiểm tra ổn định kết nối ngoại vi.</div>
+            </div>
+            <div class="preset-card">
+              <div class="preset-title">USB4 / Thunderbolt / SD Card</div>
+              <div class="preset-desc">Đo băng thông thực tế cổng USB-C 40Gbps, HDMI/DP Alt-Mode và đầu đọc thẻ SD UHS-II.</div>
+            </div>
+            <div class="preset-card">
+              <div class="preset-title">DPC Latency &amp; Input Lag</div>
+              <div class="preset-desc">Đo độ trễ ngắt driver (ISR/DPC microsecond) phục vụ kiểm tra giật âm thanh / gaming.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: LIVE EXECUTION MONITOR -->
+      <section class="view" id="view-monitor">
+        <div class="card mock-toolbar" id="mockToolbar">
+          <span class="mock-label">Mock Load Simulator:</span>
+          <button class="btn-chip active" data-profile="idle">Idle</button>
+          <button class="btn-chip" data-profile="cpu_load">CPU PL2→PL1</button>
+          <button class="btn-chip" data-profile="gpu_load">GPU 108W</button>
+          <button class="btn-chip" data-profile="sustained_loop">Sustained Loop</button>
+          <button class="btn-chip" data-profile="battery_drain">Battery (HWiNFO OFF)</button>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">CPU Package</div>
+            <div class="kpi-value"><span id="kpiCpuTemp">--</span> °C</div>
+            <div class="kpi-sub"><span id="kpiCpuPower">--</span> W · <span id="kpiCpuClock">--</span> MHz</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">GPU Core / Hotspot</div>
+            <div class="kpi-value"><span id="kpiGpuTemp">--</span> °C</div>
+            <div class="kpi-sub"><span id="kpiGpuPower">--</span> W · Hotspot <span id="kpiGpuHotspot">--</span> °C</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Battery / Platform Drain</div>
+            <div class="kpi-value"><span id="kpiBatPct">--</span>%</div>
+            <div class="kpi-sub">Discharge: <span id="kpiDischarge">--</span> W · SSD <span id="kpiSsdTemp">--</span> °C</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Throttling Flags</div>
+            <div class="flag-row">
+              <span class="flag" id="flagCpuTherm">CPU THERM</span>
+              <span class="flag" id="flagCpuPl">PL1/PL2</span>
+              <span class="flag" id="flagCpuEdp">EDP</span>
+              <span class="flag" id="flagGpuPwr">GPU PWR</span>
+            </div>
+            <div class="kpi-sub" id="runProgressText">Sẵn sàng</div>
+          </div>
+        </div>
+
+        <div class="progress-track">
+          <div class="progress-fill" id="runProgressBar" style="width: 0%"></div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <h2>Live Telemetry: Nhiệt độ (°C) &amp; Công suất (W)</h2>
+            <div id="chartTempPower" class="chart-host"></div>
+          </div>
+          <div class="card">
+            <h2>Live Telemetry: Effective Clocks (MHz)</h2>
+            <div id="chartClocks" class="chart-host"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Console Execution Log</h2>
+          <div class="console-box" id="consoleLog"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 6: RESULTS & RUNS VIEWER -->
+      <section class="view" id="view-results">
+        <div class="card">
+          <div class="section-row">
+            <h2>Lịch sử Phiên chạy (<code>runs/&lt;Machine_Profile&gt;/&lt;run_xxx&gt;</code>)</h2>
+            <button class="btn-secondary" id="btnRefreshRuns">Làm mới</button>
+          </div>
+          <div id="runsContainer" class="runs-list">Chưa có phiên chạy nào được lưu.</div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- FULLSCREEN LOG VISUALIZER MODAL (Tab 6 Detail) -->
+  <div class="lv-modal" id="logVisualizerModal">
+    <div class="lv-header">
+      <div class="inline-controls">
+        <button class="btn-secondary" id="lvCloseBtn">← Quay lại bảng kết quả</button>
+        <strong id="lvTitle" style="font-size:15px;">Log Visualizer</strong>
+      </div>
+      <div class="inline-controls">
+        <span class="pf-detail" style="display:block;">Cuộn/Pinch để Zoom · Kéo chuột trái để Pan · Double-click để Reset</span>
+        <button class="btn-secondary" id="lvResetZoomBtn" style="padding:5px 10px;font-size:12px;">Reset View</button>
+      </div>
+    </div>
+
+    <div class="lv-body">
+      <div class="lv-charts-col" id="lvChartsHost"></div>
+      <aside class="lv-sensors-col">
+        <input type="text" id="lvSensorSearch" placeholder="Tìm cảm biến..." />
+        <div class="lv-sensor-list" id="lvSensorList"></div>
+      </aside>
+    </div>
+
+    <div class="lv-footer">
+      <span id="lvFooterInfo">--</span>
+      <a class="btn-secondary" id="lvDownloadCsv" href="#" style="text-decoration:none;font-size:12px;padding:5px 12px;">Tải CSV gốc</a>
+    </div>
+  </div>
+
+  <!-- Visual GUI Manual Prompt Modal -->
+  <div id="manualConfirmModal" class="hidden" style="position:fixed;inset:0;z-index:9999;background:rgba(2,6,23,0.78);display:none;align-items:center;justify-content:center;">
+    <div style="background:#0f172a;border:1px solid #38bdf8;border-radius:12px;padding:22px 24px;max-width:440px;width:90%;box-shadow:0 20px 50px rgba(0,0,0,0.6);">
+      <h3 id="manualConfirmTitle" style="margin:0 0 8px 0;color:#38bdf8;font-size:16px;">Visual GUI Mode — Thao tác thủ công</h3>
+      <p id="manualConfirmMsg" style="margin:0 0 14px 0;color:#cbd5e1;font-size:13px;line-height:1.5;">Hãy tự chạy bài test bên máy tính. Khi xong, bấm Xác nhận.</p>
+      <label style="display:block;font-size:12px;color:#94a3b8;margin-bottom:6px;">Nhập điểm kết quả (tùy chọn):</label>
+      <input id="manualScoreInput" type="number" step="0.1" placeholder="Ví dụ: 14250" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#f8fafc;margin-bottom:14px;" />
+      <div style="display:flex;justify-content:flex-end;gap:10px;">
+        <button id="btnManualConfirmDone" class="btn-primary" style="padding:8px 16px;font-size:13px;">Xác nhận đã xong</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/js/vendor/uPlot.iife.min.js"></script>
+  <script src="/static/js/charts_uplot.js?v=29"></script>
+  <script src="/static/js/log_visualizer.js?v=29"></script>
+  <script src="/static/js/app.js?v=29"></script>
+</body>
+</html>

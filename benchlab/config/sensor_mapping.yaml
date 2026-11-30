@@ -1,0 +1,88 @@
+# Fuzzy / Regex Priority Sensor Matcher for HWiNFO64 CSV
+# Patterns are evaluated top-to-bottom (first match wins).
+# Unmatched headers are automatically logged to raw_logs/unmapped_headers.json.
+
+sensors:
+  cpu_temp_c:
+    - '^CPU Package \[°C\]$'
+    - '^CPU \(Tctl/Tdie\) \[°C\]$'
+    - '^CPU Die \(average\) \[°C\]$'
+    - '^CPU Package.*\[°?C\]$'
+    - '^Core Max \[°?C\]$'
+
+  cpu_power_w:
+    - '^CPU Package Power \[W\]$'
+    - '^CPU Package Power \(SMU\) \[W\]$'
+    - '^CPU PPT \[W\]$'
+    - '^CPU.*Package.*Power.*\[W\]$'
+
+  cpu_eff_clock_mhz:
+    - '^Core Clocks \(avg\) \[MHz\]$'
+    - '^CPU Effective Clock.*\[MHz\]$'
+    - '^Core 0 T0 Effective Clock \[MHz\]$'
+    - '^P-core 0.*Clock \[MHz\]$'
+    - '^Core.*Effective.*\[MHz\]$'
+
+  cpu_usage_pct:
+    - '^Total CPU Usage \[%\]$'
+    - '^CPU Utilization \[%\]$'
+
+  gpu_temp_c:
+    - '^GPU Temperature \[°C\]$'
+    - '^GPU Core Temperature \[°C\]$'
+    - '^GPU \(dGPU\).*Temperature \[°C\]$'
+
+  gpu_hotspot_c:
+    - '^GPU Hot Spot Temperature \[°C\]$'
+    - '^GPU Hotspot Temperature \[°C\]$'
+    - '^GPU Memory Junction Temperature \[°C\]$'
+
+  gpu_power_w:
+    - '^GPU Power \[W\]$'
+    - '^GPU Core Power \[W\]$'
+    - '^GPU Chip Power \[W\]$'
+    - '^Total Board Power \[W\]$'
+    - '^GPU.*Power.*\[W\]$'
+
+  gpu_clock_mhz:
+    - '^GPU Clock \[MHz\]$'
+    - '^GPU Core Clock \[MHz\]$'
+    - '^GPU Graphics Clock \[MHz\]$'
+
+  gpu_usage_pct:
+    - '^GPU Core Load \[%\]$'
+    - '^GPU Utilization \[%\]$'
+    - '^GPU D3D Usage \[%\]$'
+
+  ssd_temp_c:
+    - '^Drive Temperature \[°C\]$'
+    - '^Drive Temperature 1 \[°C\]$'
+    - '^Composite Temperature \[°C\]$'
+    - '^NVMe.*Temperature \[°C\]$'
+
+  ram_used_gb:
+    - '^Physical Memory Used \[MB\]$'
+    - '^Physical Memory Used \[GB\]$'
+
+  throttle_cpu_thermal:
+    - '^Core Thermal Throttling \[Yes/No\]$'
+    - '^CPU Thermal Throttling \[Yes/No\]$'
+    - '^Package/Ring Thermal Throttling \[Yes/No\]$'
+
+  throttle_cpu_pl:
+    - '^Package/Ring Power Limit Exceeded \[Yes/No\]$'
+    - '^Core Power Limit Exceeded \[Yes/No\]$'
+    - '^CPU Power Limit.*\[Yes/No\]$'
+
+  throttle_cpu_edp:
+    - '^Core Electrical Design Point.*\[Yes/No\]$'
+    - '^Package/Ring EDP.*\[Yes/No\]$'
+    - '^IA: Electrical Design Point.*\[Yes/No\]$'
+
+  throttle_gpu_thermal:
+    - '^GPU Thermal Limit \[Yes/No\]$'
+    - '^GPU Performance Limit - Thermal \[Yes/No\]$'
+
+  throttle_gpu_power:
+    - '^GPU Power Limit \[Yes/No\]$'
+    - '^GPU Performance Limit - Power \[Yes/No\]$'

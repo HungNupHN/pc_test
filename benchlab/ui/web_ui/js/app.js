@@ -1,0 +1,611 @@
+/**
+ * BenchLab Pro Frontend Controller (5-Tab SPA + Synthetic/Real-World + Gaming Matrix).
+ */
+
+const VIEW_TITLES = {
+  dashboard: "1. Chuẩn bị & Môi trường Lab",
+  perf: "2. Performance Benchmark (Tool Readiness · Synthetic · Real-World)",
+  display: "3. Display & Color Calibration Lab",
+  network: "4. Connectivity, I/O & System Latency Lab",
+  monitor: "5. Live Execution Monitor",
+  results: "6. Results & Runs Viewer",
+};
+
+let chartCtrl = null;
+let logVizCtrl = null;
+let suitesData = { presets: {}, tests: [] };
+let activePreset = "syn_no_dgpu";
+let currentRunStatus = "IDLE";
+let ws = null;
+
+async function apiGet(path) {
+  const res = await fetch(path);
+  if (!res.ok) throw new Error(`GET ${path} -> ${res.status}`);
+  return res.json();
+}
+
+async function apiPost(path, body = {}) {
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`POST ${path} -> ${res.status}`);
+  return res.json();
+}
+
+function switchView(viewId) {
+  document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.view === viewId);
+  });
+  document.querySelectorAll(".view").forEach((el) => {
+    el.classList.toggle("active", el.id === `view-${viewId}`);
+  });
+  document.getElementById("pageTitle").textContent = VIEW_TITLES[viewId] || viewId;
+
+  if (viewId === "monitor" && chartCtrl) {
+    setTimeout(() => chartCtrl.resize(), 30);
+  }
+  if (viewId === "results") {
+    refreshRuns();
+  }
+}
+
+function switchSubtab(subId) {
+  document.querySelectorAll(".subtab-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.subtab === subId);
+  });
+  document.querySelectorAll(".subtab-pane").forEach((el) => {
+    el.classList.toggle("active", el.id === `subtab-${subId}`);
+  });
+}
+
+function renderSystem(data) {
+  const modeText = data.mode === "mock" ? "MOCK SIMULATION (macOS)" : "WINDOWS NATIVE";
+  document.getElementById("modeBadge").textContent = modeText;
+  document.getElementById("runPathPreview").textContent = data.run_path_preview;
+  document.getElementById("inputMachineAlias").value = data.machine_info.machine_alias || "";
+  document.getElementById("inputRunTag").value = data.run_tag || "AC_BestPerf";
+  document.getElementById("mockToolbar").style.display = data.mode === "mock" ? "flex" : "none";
+
+  const hw = data.machine_info.hardware;
+  const sys = data.machine_info.system;
+  const env = data.metadata.os_environment;
+  const rows = [
+    ["Máy / Model", `${sys.manufacturer} ${sys.model}`],
+    ["CPU", `${hw.cpu.name} (${hw.cpu.physical_cores}C / ${hw.cpu.logical_threads}T)`],
+    ["GPU Chính", `${hw.gpus[0].name} (${hw.gpus[0].vram_mb} MB VRAM)`],
+    ["RAM", `${hw.memory.total_gb} GB ${hw.memory.type} @ ${hw.memory.speed_mts} MT/s`],
+    ["Ổ đĩa đích", `${hw.storage_target.drive_letter} ${hw.storage_target.model}`],
+    ["Màn hình & DPI", `${hw.display.resolution_physical} @ ${hw.display.refresh_rate_hz}Hz (${hw.display.windows_dpi_scale_pct}% DPI)`],
+    ["Pin (Design / Full)", `${hw.battery.design_capacity_mwh} / ${hw.battery.full_charge_capacity_mwh} mWh (Wear ${hw.battery.wear_pct}%)`],
+    ["OS / BIOS / Driver", `${env.os_name} · BIOS ${env.bios_version} · GPU ${env.gpu_driver_version}`],
+  ];
+  document.getElementById("hardwareSpecs").innerHTML = rows
+    .map(([k, v]) => `<div class="spec-row"><span class="spec-key">${k}</span><span class="spec-val">${v}</span></div>`)
+    .join("");
+
+  document.getElementById("preflightList").innerHTML = data.preflight_checks
+    .map(
+      (c) => `
+      <div class="preflight-item">
+        <div>
+          <div><strong>${c.label}</strong> — ${c.value}</div>
+          <div class="pf-detail">${c.detail}</div>
+        </div>
+        <span class="badge badge-${c.status}">${c.status}</span>
+      </div>`
+    )
+    .join("");
+
+  const swList = data.software_checks || [];
+  renderSoftwareTable(swList);
+
+  const avList = data.antivirus || [];
+  const avText = avList.length ? avList.map((a) => `${a.name} (${a.enabled ? "ON" : "OFF"})`).join(", ") : "Unknown";
+  document.getElementById("avSummaryPill").textContent = `AV: ${avText}`;
+}
+
+const ICON_CHECK_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
+const ICON_DOWNLOAD_SVG = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>`;
+const ICON_LINK_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>`;
+
+const ICON_SPINNER_SVG = `<svg class="spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg>`;
+
+function renderSoftwareTable(swList) {
+  const readyCount = swList.filter((s) => s.status === "pass").length;
+  document.getElementById("swReadyCount").textContent = `${readyCount}/${swList.length}`;
+  document.getElementById("swSummaryPill").textContent = `Sẵn sàng: ${readyCount}/${swList.length} công cụ`;
+  document.getElementById("softwareTableBody").innerHTML = swList
+    .map((s) => {
+      const isReady = s.status === "pass";
+      const nameCls = isReady ? "sw-name-ready" : "sw-name-missing";
+      const verText = s.version ? s.version : (isReady ? "—" : "Missing");
+      const pathHtml = s.path
+        ? `<code title="${s.path}">${s.path}</code>`
+        : `<span class="pf-detail">—</span>`;
+
+      let actionHtml = `<span class="sw-icon-ok" title="Đã sẵn sàng">${ICON_CHECK_SVG}</span>`;
+      if (!isReady) {
+        const isExternal = s.id === "cinebench_2024" || s.id === "3dmark_demo";
+        if (s.can_auto_install !== false) {
+          const btnCls = isExternal ? "sw-btn-warn sw-btn-dl btn-install-tool" : "btn-primary sw-btn-dl btn-install-tool";
+          actionHtml = `<button class="${btnCls}" data-tool-id="${s.id}" data-external="${isExternal ? "1" : "0"}" title="${isExternal ? "Mở trang tải / Store" : "Tải và cài đặt tự động"}">${ICON_DOWNLOAD_SVG}</button>`;
+        } else if (s.manual_url) {
+          actionHtml = `<a class="sw-btn-warn sw-btn-dl" href="${s.manual_url}" target="_blank" title="Mở trang tải thủ công">${ICON_LINK_SVG}</a>`;
+        } else {
+          actionHtml = `<span class="pf-detail">—</span>`;
+        }
+      }
+      return `
+      <tr>
+        <td><span class="${nameCls}">${s.name}</span></td>
+        <td class="sw-ver">${s.tier}</td>
+        <td class="sw-ver">${verText}</td>
+        <td class="col-path">${pathHtml}</td>
+        <td class="sw-action-cell">${actionHtml}</td>
+      </tr>`;
+    })
+    .join("");
+
+  document.querySelectorAll(".btn-install-tool").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const tid = btn.dataset.toolId;
+      const isExternal = btn.dataset.external === "1";
+      if (!isExternal) {
+        btn.disabled = true;
+        btn.innerHTML = ICON_SPINNER_SVG;
+      }
+      try {
+        const res = await apiPost("/api/software/install", { tool_id: tid });
+        const didOpenExternal = (res.results || []).some((r) => r.opened_external);
+        if (didOpenExternal) {
+          btn.classList.remove("btn-primary");
+          btn.classList.add("sw-btn-warn");
+          btn.innerHTML = ICON_DOWNLOAD_SVG;
+        } else {
+          renderSoftwareTable(res.software_checks || []);
+        }
+      } catch (err) {
+        btn.disabled = false;
+        btn.innerHTML = ICON_DOWNLOAD_SVG;
+      }
+    });
+  });
+}
+
+function updateSelectedCount() {
+  const count = document.querySelectorAll(".test-checkbox:checked").length;
+  document.getElementById("selectedCountPill").textContent = `Đã chọn: ${count} bài`;
+}
+
+function renderGroupedTests(targetId, tests) {
+  const grouped = {};
+  for (const t of tests) {
+    if (!grouped[t.category]) grouped[t.category] = [];
+    grouped[t.category].push(t);
+  }
+  document.getElementById(targetId).innerHTML = Object.entries(grouped)
+    .map(
+      ([cat, items]) => `
+      <div class="test-group">
+        <div class="test-group-title">${cat}</div>
+        ${items
+          .map(
+            (t) => `
+            <div class="test-item">
+              <label>
+                <input type="checkbox" class="test-checkbox" value="${t.id}" />
+                <span>${t.name}</span>
+              </label>
+              <span class="badge badge-pass">${t.mode}</span>
+            </div>`
+          )
+          .join("")}
+      </div>`
+    )
+    .join("");
+}
+
+function renderPresetsForTier(targetId, tier) {
+  const host = document.getElementById(targetId);
+  host.innerHTML = Object.entries(suitesData.presets)
+    .filter(([, p]) => p.tier === tier)
+    .map(
+      ([id, p]) => `
+      <button class="preset-card ${id === activePreset ? "active" : ""}" data-preset="${id}">
+        <div class="preset-title">${p.label}</div>
+        <div class="preset-desc">${p.description}</div>
+      </button>`
+    )
+    .join("");
+
+  host.querySelectorAll(".preset-card").forEach((btn) => {
+    btn.addEventListener("click", () => applyPreset(btn.dataset.preset));
+  });
+}
+
+function renderSuites(data) {
+  suitesData = data;
+  renderPresetsForTier("presetGridSynthetic", "synthetic");
+  renderPresetsForTier("presetGridRealWorld", "real_world");
+
+  renderGroupedTests("testGroupsSynthetic", data.tests.filter((t) => t.suite_tier === "synthetic"));
+  renderGroupedTests("testGroupsWork", data.tests.filter((t) => t.suite_tier === "real_work"));
+  renderGroupedTests("testGroupsGame", data.tests.filter((t) => t.suite_tier === "real_game"));
+
+  document.querySelectorAll(".test-checkbox").forEach((cb) => {
+    cb.addEventListener("change", updateSelectedCount);
+  });
+
+  applyPreset(activePreset);
+}
+
+function applyPreset(presetId) {
+  activePreset = presetId;
+  const preset = suitesData.presets[presetId];
+  if (!preset) return;
+  document.querySelectorAll(".preset-card").forEach((c) => {
+    c.classList.toggle("active", c.dataset.preset === presetId);
+  });
+  document.getElementById("inputLoops").value = preset.loops || 1;
+  const setIds = new Set(preset.tests);
+  document.querySelectorAll(".test-checkbox").forEach((cb) => {
+    cb.checked = setIds.has(cb.value);
+  });
+  updateSelectedCount();
+}
+
+function getGamingSettings() {
+  const resolutions = Array.from(document.querySelectorAll(".game-res-cb:checked")).map((c) => c.value);
+  return {
+    resolutions: resolutions.length ? resolutions : ["1080p"],
+    ray_tracing: document.getElementById("selRayTracing").value,
+    upscaler: document.getElementById("selUpscaler").value,
+    frame_gen: document.getElementById("chkFrameGen").checked,
+  };
+}
+
+function updateTelemetryKPI(s) {
+  document.getElementById("kpiCpuTemp").textContent = s.cpu_temp_c.toFixed(1);
+  document.getElementById("kpiCpuPower").textContent = s.cpu_power_w.toFixed(1);
+  document.getElementById("kpiCpuClock").textContent = Math.round(s.cpu_eff_clock_mhz);
+  document.getElementById("kpiGpuTemp").textContent = s.gpu_temp_c > 0 ? s.gpu_temp_c.toFixed(1) : "SLEEP";
+  document.getElementById("kpiGpuPower").textContent = s.gpu_power_w.toFixed(1);
+  document.getElementById("kpiGpuHotspot").textContent = s.gpu_hotspot_c > 0 ? s.gpu_hotspot_c.toFixed(1) : "--";
+  document.getElementById("kpiBatPct").textContent = s.battery_pct;
+  document.getElementById("kpiDischarge").textContent = s.discharge_rate_w.toFixed(2);
+  document.getElementById("kpiSsdTemp").textContent = s.ssd_temp_c.toFixed(1);
+
+  document.getElementById("flagCpuTherm").classList.toggle("tripped", !!s.throttle_cpu_thermal);
+  document.getElementById("flagCpuPl").classList.toggle("tripped", !!s.throttle_cpu_pl);
+  document.getElementById("flagCpuEdp").classList.toggle("tripped", !!s.throttle_cpu_edp);
+  document.getElementById("flagGpuPwr").classList.toggle("tripped", !!s.throttle_gpu_power);
+
+  document.getElementById("profilePill").textContent = `Profile: ${s.profile}`;
+  document.querySelectorAll("#mockToolbar .btn-chip").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.profile === s.profile);
+  });
+
+  if (chartCtrl) chartCtrl.pushSample(s);
+}
+
+const ICON_PAUSE_SVG = `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>`;
+const ICON_PLAY_SVG = `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>`;
+
+function updateRunState(st) {
+  currentRunStatus = st.status || "IDLE";
+  const pill = document.getElementById("runStatePill");
+  pill.textContent = currentRunStatus;
+  pill.className = "pill " + (
+    currentRunStatus === "RUNNING" ? "pill-running" :
+    currentRunStatus === "PAUSED" ? "pill-info" :
+    currentRunStatus === "ABORTED" ? "pill-danger" : "pill-neutral"
+  );
+  const playPauseBtn = document.getElementById("btnPauseRun");
+  if (playPauseBtn) {
+    if (currentRunStatus === "RUNNING") {
+      playPauseBtn.className = "ctrl-btn ctrl-pause";
+      playPauseBtn.innerHTML = `${ICON_PAUSE_SVG}<span class="ctrl-label">PAUSE</span>`;
+    } else if (currentRunStatus === "PAUSED" || st.paused) {
+      playPauseBtn.className = "ctrl-btn ctrl-pause is-paused";
+      playPauseBtn.innerHTML = `${ICON_PLAY_SVG}<span class="ctrl-label">RESUME</span>`;
+    } else {
+      playPauseBtn.className = "ctrl-btn ctrl-play";
+      playPauseBtn.innerHTML = `${ICON_PLAY_SVG}<span class="ctrl-label">PLAY</span>`;
+    }
+  }
+  document.getElementById("runProgressBar").style.width = `${st.progress_pct || 0}%`;
+  document.getElementById("runProgressText").textContent = st.current_test
+    ? `${st.current_test} (${st.progress_pct}%)`
+    : "Sẵn sàng";
+
+  const manualModal = document.getElementById("manualConfirmModal");
+  if (manualModal) {
+    if (currentRunStatus === "WAITING_MANUAL" && st.manual_prompt) {
+      document.getElementById("manualConfirmTitle").textContent = st.manual_prompt.title || "Thao tác thủ công (Visual GUI)";
+      document.getElementById("manualConfirmMsg").textContent = st.manual_prompt.message || "Hãy tự làm bên máy tính rồi bấm Xác nhận.";
+      manualModal.classList.remove("hidden");
+      manualModal.style.display = "flex";
+    } else {
+      manualModal.classList.add("hidden");
+      manualModal.style.display = "none";
+    }
+  }
+}
+
+function appendLog(entry) {
+  for (const id of ["consoleLog", "consoleLogDash"]) {
+    const box = document.getElementById(id);
+    if (!box) continue;
+    const line = document.createElement("div");
+    line.className = "log-line";
+    line.innerHTML = `<span class="log-time">[${entry.time}]</span><span class="log-${entry.level}">[${entry.level}]</span><span>${entry.message}</span>`;
+    box.appendChild(line);
+    box.scrollTop = box.scrollHeight;
+  }
+}
+
+function formatDuration(sec) {
+  if (sec == null || Number.isNaN(Number(sec))) return "—";
+  const s = Number(sec);
+  if (s < 60) return `${s.toFixed(1)} s`;
+  const m = Math.floor(s / 60);
+  const rem = Math.round(s % 60);
+  return `${m}m ${rem}s`;
+}
+
+async function refreshRuns() {
+  const data = await apiGet("/api/runs");
+  const container = document.getElementById("runsContainer");
+  if (!data.runs.length) {
+    container.innerHTML = "<div style='color:#94a0b8'>Chưa có phiên chạy nào. Hãy chọn bài test ở Tab 2 và bấm PLAY ở thanh đáy.</div>";
+    return;
+  }
+  container.innerHTML = data.runs
+    .map((r) => {
+      const table = r.summary_scores && r.summary_scores.length
+        ? `<table class="run-table">
+            <thead><tr><th>Bài test</th><th>Điểm</th><th>Avg Power</th><th>Avg Temp</th><th>Thời gian</th><th>Trạng thái</th><th style="width:36px;"></th></tr></thead>
+            <tbody>
+              ${r.summary_scores
+                .map((s) => {
+                  const tempVal = s.avg_temp_c != null ? Number(s.avg_temp_c) : null;
+                  const tempCls = tempVal == null ? "" : (tempVal >= 85 ? "temp-hot" : (tempVal >= 75 ? "temp-warm" : ""));
+                  const tempStr = tempVal == null ? "—" : `${tempVal.toFixed(1)} °C`;
+                  const durStr = formatDuration(s.duration_sec);
+                  return `
+                    <tr class="clickable-row" data-machine="${r.machine_slug}" data-run="${r.run_name}" data-testid="${s.test_id}" data-testname="${s.name}" title="Bấm để mở Log Visualizer chi tiết">
+                      <td><strong>${s.name}</strong></td>
+                      <td><strong>${s.score} ${s.unit}</strong></td>
+                      <td>${s.avg_power_w} W</td>
+                      <td class="${tempCls}">${tempStr}</td>
+                      <td>${durStr}</td>
+                      <td><span class="badge badge-pass">${s.status}</span></td>
+                      <td style="text-align:center;color:#93c5fd;">📈</td>
+                    </tr>`;
+                })
+                .join("")}
+            </tbody>
+          </table>`
+        : "<div class='pf-detail'>Chưa có bảng điểm tổng hợp (đang chạy hoặc bị hủy giữa chừng).</div>";
+      return `
+        <div class="run-card">
+          <div class="section-row" style="margin-bottom:6px;">
+            <code>${r.relative_path}</code>
+            <a class="btn-secondary" style="text-decoration:none;font-size:12px;padding:4px 10px;" href="/api/runs/${encodeURIComponent(r.machine_slug)}/${encodeURIComponent(r.run_name)}/download">Tải ZIP</a>
+          </div>
+          <div class="pf-detail">Thời điểm: ${r.timestamp_local || "--"} · Tag: ${r.run_tag || "--"}</div>
+          ${table}
+        </div>`;
+    })
+    .join("");
+
+  container.querySelectorAll(".clickable-row").forEach((row) => {
+    row.addEventListener("click", () => {
+      if (logVizCtrl) {
+        logVizCtrl.open(row.dataset.machine, row.dataset.run, row.dataset.testid, row.dataset.testname);
+      }
+    });
+  });
+}
+
+function connectWebSocket() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  ws = new WebSocket(`${proto}://${location.host}/ws/live`);
+  const dot = document.getElementById("wsDot");
+  const label = document.getElementById("wsStatusText");
+
+  ws.onopen = () => {
+    dot.className = "dot online";
+    label.textContent = "WS: Connected (500ms)";
+  };
+
+  ws.onmessage = (evt) => {
+    const msg = JSON.parse(evt.data);
+    if (msg.type === "telemetry") {
+      updateTelemetryKPI(msg.data);
+    } else if (msg.type === "log") {
+      appendLog(msg.data);
+    } else if (msg.type === "run_state") {
+      updateRunState(msg.data);
+    } else if (msg.type === "init") {
+      updateRunState(msg.data.run_state);
+      for (const id of ["consoleLog", "consoleLogDash"]) {
+        const el = document.getElementById(id);
+        if (el) el.innerHTML = "";
+      }
+      (msg.data.logs || []).forEach(appendLog);
+    }
+  };
+
+  ws.onclose = () => {
+    dot.className = "dot offline";
+    label.textContent = "WS: Reconnecting...";
+    setTimeout(connectWebSocket, 1500);
+  };
+}
+
+async function bootstrap() {
+  chartCtrl = new window.LiveChartController(
+    document.getElementById("chartTempPower"),
+    document.getElementById("chartClocks")
+  );
+  if (typeof window.LogVisualizerController === "function") {
+    logVizCtrl = new window.LogVisualizerController();
+  }
+
+  document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.addEventListener("click", () => switchView(btn.dataset.view));
+  });
+
+  document.querySelectorAll(".subtab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchSubtab(btn.dataset.subtab));
+  });
+
+  document.getElementById("btnSaveAlias").addEventListener("click", async () => {
+    const res = await apiPost("/api/system/alias", {
+      machine_alias: document.getElementById("inputMachineAlias").value,
+      run_tag: document.getElementById("inputRunTag").value,
+    });
+    document.getElementById("runPathPreview").textContent = res.run_path_preview;
+  });
+
+  document.querySelectorAll("#mockToolbar .btn-chip").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await apiPost("/api/mock/profile", { profile: btn.dataset.profile });
+    });
+  });
+
+  document.getElementById("btnClearSelection").addEventListener("click", () => {
+    document.querySelectorAll(".test-checkbox").forEach((cb) => {
+      cb.checked = false;
+    });
+    document.querySelectorAll(".preset-card").forEach((c) => c.classList.remove("active"));
+    updateSelectedCount();
+  });
+
+  async function startAllSelected() {
+    const selected = Array.from(document.querySelectorAll(".test-checkbox:checked")).map((c) => c.value);
+    if (!selected.length) {
+      alert("Vui lòng chọn ít nhất 1 bài test ở Tab 2 (Performance Benchmark) trước khi bấm PLAY.");
+      switchView("perf");
+      return;
+    }
+    const loops = parseInt(document.getElementById("inputLoops").value, 10) || 3;
+    const maxMinutes = parseFloat(document.getElementById("inputMaxMinutes").value) || 10.0;
+    const cooldown = parseFloat(document.getElementById("inputCooldown").value) || 52.0;
+    const visualGui = document.getElementById("chkVisualGuiMode").checked;
+    const runTag = document.getElementById("inputRunTag").value || "AC_BestPerf";
+    await apiPost("/api/run/start", {
+      preset: activePreset,
+      selected_tests: selected,
+      loops,
+      max_minutes_per_test: maxMinutes,
+      cooldown_temp_c: cooldown,
+      visual_gui_mode: visualGui,
+      gaming_settings: getGamingSettings(),
+      run_tag: runTag,
+    });
+    switchView("monitor");
+  }
+
+  document.getElementById("btnPauseRun").addEventListener("click", async () => {
+    if (currentRunStatus === "RUNNING" || currentRunStatus === "PAUSED") {
+      await apiPost("/api/run/pause");
+    } else {
+      await startAllSelected();
+    }
+  });
+  document.getElementById("btnEmergencyStop").addEventListener("click", () => apiPost("/api/run/emergency-stop"));
+  document.getElementById("btnRestartServer").addEventListener("click", async () => {
+    if (!confirm("Khởi động lại BenchLab Pro trên máy chạy?")) return;
+    await apiPost("/api/system/restart");
+    appendLog({ time: "--:--:--", level: "WARN", message: "Đang khởi động lại server... Tự kết nối lại sau 2 giây." });
+    setTimeout(() => location.reload(), 2200);
+  });
+  document.getElementById("btnShutdownServer").addEventListener("click", async () => {
+    if (!confirm("Tắt hẳn BenchLab Pro Server trên máy chạy?")) return;
+    await apiPost("/api/system/shutdown");
+    appendLog({ time: "--:--:--", level: "ERROR", message: "Server đã tắt." });
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.ctrlKey && e.shiftKey && e.key === "F12") {
+      e.preventDefault();
+      apiPost("/api/run/emergency-stop");
+    }
+  });
+
+  document.getElementById("btnRefreshRuns").addEventListener("click", refreshRuns);
+
+  document.getElementById("btnRefreshSoftware").addEventListener("click", async () => {
+    const btn = document.getElementById("btnRefreshSoftware");
+    btn.disabled = true;
+    btn.textContent = "Đang quét...";
+    try {
+      const sysData = await apiGet("/api/system?refresh=1");
+      renderSoftwareTable(sysData.software_checks || []);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Quét lại";
+    }
+  });
+
+  document.getElementById("btnInstallAllMissing").addEventListener("click", async () => {
+    const btn = document.getElementById("btnInstallAllMissing");
+    btn.disabled = true;
+    btn.textContent = "Đang cài tất cả...";
+    try {
+      const res = await apiPost("/api/software/install", { tool_id: "all_missing" });
+      renderSoftwareTable(res.software_checks || []);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Cài tất cả phần mềm tự động";
+    }
+  });
+
+  const refreshSys = async (force = false) => renderSystem(await apiGet(force ? "/api/system?refresh=1" : "/api/system"));
+  document.getElementById("btnRecheckLab").addEventListener("click", async () => {
+    const btn = document.getElementById("btnRecheckLab");
+    btn.disabled = true;
+    btn.textContent = "Đang kiểm tra...";
+    try {
+      await refreshSys(true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Kiểm tra Môi trường Lab";
+    }
+  });
+  document.getElementById("btnOpenSecurity").addEventListener("click", async () => {
+    const res = await apiPost("/api/system/open-security");
+    if (!res.ok) alert(res.message || "Không mở được Windows Security");
+  });
+  document.getElementById("btnOpenUac").addEventListener("click", async () => {
+    const res = await apiPost("/api/system/open-uac");
+    if (!res.ok) alert(res.message || "Không mở được UAC Settings");
+  });
+
+  const [sysData, suiteData, histData] = await Promise.all([
+    apiGet("/api/system"),
+    apiGet("/api/suites"),
+    apiGet("/api/telemetry/history"),
+  ]);
+  renderSystem(sysData);
+  renderSuites(suiteData);
+  chartCtrl.loadHistory(histData.samples || []);
+  updateRunState(histData.run_state);
+
+  const btnManualConfirmDone = document.getElementById("btnManualConfirmDone");
+  if (btnManualConfirmDone) {
+    btnManualConfirmDone.addEventListener("click", async () => {
+      const inp = document.getElementById("manualScoreInput");
+      const raw = inp ? inp.value.trim() : "";
+      const score = raw ? Number(raw) : null;
+      await api("/api/run/manual-confirm", { method: "POST", body: JSON.stringify({ score }) });
+      if (inp) inp.value = "";
+    });
+  }
+  connectWebSocket();
+}
+
+window.addEventListener("DOMContentLoaded", bootstrap);

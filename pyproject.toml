@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "benchlab-pro"
+version = "0.1.0"
+description = "Lab-grade Windows Hardware, Battery & Productivity Benchmarking Suite"
+requires-python = ">=3.9"
+
+dependencies = [
+    # Cross-platform Phase 1 core (runs on both macOS --mock & Windows)
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "pydantic>=2.7.0",
+    "psutil>=6.0.0",
+    "pyyaml>=6.0.1",
+
+    # Windows-only Phase 1 runtime & desktop shell (skipped automatically on macOS)
+    "pywin32>=306; sys_platform == 'win32'",
+    "WMI>=1.5.1; sys_platform == 'win32'",
+    "pywebview>=5.1; sys_platform == 'win32'",
+    "pystray>=0.19.5; sys_platform == 'win32'",
+    "Pillow>=10.4.0; sys_platform == 'win32'",
+]
+
+[project.optional-dependencies]
+# Future phases (install incrementally as needed)
+analytics = [
+    "pandas>=2.2.0",
+    "numpy>=1.26.0",
+    "matplotlib>=3.9.0",
+]
+gui-auto = [
+    "uiautomation>=2.0.18; sys_platform == 'win32'",
+    "mss>=9.0.1",
+    "opencv-python-headless>=4.10.0",
+    "rapidocr-onnxruntime>=1.3.24",
+]
+dev = [
+    "pytest>=8.2.0",
+    "httpx>=0.27.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["benchlab*"]
