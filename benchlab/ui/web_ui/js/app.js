@@ -104,6 +104,17 @@ function renderSystem(data) {
   const avList = data.antivirus || [];
   const avText = avList.length ? avList.map((a) => `${a.name} (${a.enabled ? "ON" : "OFF"})`).join(", ") : "Unknown";
   document.getElementById("avSummaryPill").textContent = `AV: ${avText}`;
+
+  const pt = data.power_timeouts;
+  const ptEl = document.getElementById("powerTimeoutSummary");
+  const btnSleep = document.getElementById("btnDisableSleepScreen");
+  if (pt && ptEl) {
+    ptEl.innerHTML = `<strong>Screen Off:</strong> Pin (Battery) <code>${pt.screen_dc_label}</code> · Cắm sạc (Plug-in) <code>${pt.screen_ac_label}</code> &nbsp;|&nbsp; <strong>Sleep:</strong> Pin (Battery) <code>${pt.sleep_dc_label}</code> · Cắm sạc (Plug-in) <code>${pt.sleep_ac_label}</code>`;
+    ptEl.style.color = pt.all_never ? "#86efac" : "#fcd34d";
+  }
+  if (pt && btnSleep) {
+    btnSleep.textContent = pt.all_never ? "Sleep & Screen Off: Đang Tắt (Never)" : "Turn Off Sleep & Screen Off";
+  }
 }
 
 const ICON_CHECK_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
@@ -724,6 +735,20 @@ async function bootstrap() {
     const res = await apiPost("/api/system/open-uac");
     if (!res.ok) alert(res.message || "Không mở được UAC Settings");
   });
+  const btnDisableSleep = document.getElementById("btnDisableSleepScreen");
+  if (btnDisableSleep) {
+    btnDisableSleep.addEventListener("click", async () => {
+      btnDisableSleep.disabled = true;
+      btnDisableSleep.textContent = "Đang áp dụng...";
+      try {
+        const res = await apiPost("/api/system/disable-sleep-screen");
+        await refreshSys(true);
+        if (!res.ok) alert(res.message || "Không tắt được Sleep & Screen Off");
+      } finally {
+        btnDisableSleep.disabled = false;
+      }
+    });
+  }
 
   const [sysData, suiteData, histData] = await Promise.all([
     apiGet("/api/system"),

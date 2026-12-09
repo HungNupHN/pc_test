@@ -123,6 +123,13 @@ class MockHardwareProbe:
         """Dashboard pre-flight checklist items with status levels: pass | warn | fail."""
         return [
             {
+                "id": "sleep_screen",
+                "label": "Tắt Màn Hình & Ngủ (Battery / Plug-in)",
+                "value": "Screen: Pin 3 phút · Sạc 5 phút | Sleep: Pin Never (Không tắt) · Sạc Never (Không tắt)",
+                "status": "warn",
+                "detail": "Màn hình hoặc Sleep vẫn đang có hẹn giờ — bấm 'Turn Off Sleep & Screen Off' ở dưới.",
+            },
+            {
                 "id": "ac_power",
                 "label": "Nguồn điện (AC Charger)",
                 "value": "AC Plugged (100%)",

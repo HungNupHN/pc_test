@@ -108,6 +108,125 @@ def set_power_mode(mode: str, enable_energy_saver: bool = False) -> Dict[str, An
         return {"ok": False, "message": str(exc)}
 
 
+def _format_timeout_label(seconds: Optional[int]) -> str:
+    if seconds is None:
+        return "Không rõ"
+    if seconds <= 0:
+        return "Never (Không tắt)"
+    if seconds < 60:
+        return f"{seconds} giây"
+    mins, rem = divmod(seconds, 60)
+    if rem == 0:
+        return f"{mins} phút"
+    return f"{mins}m {rem}s"
+
+
+def _query_powercfg_ac_dc(subgroup: str, setting: str) -> tuple[Optional[int], Optional[int]]:
+    """Parse Current AC/DC Power Setting Index (seconds) from `powercfg /query SCHEME_CURRENT`."""
+    import re
+
+    out = subprocess.run(
+        ["powercfg", "/query", "SCHEME_CURRENT", subgroup, setting],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout or ""
+    ac_m = re.search(r"Current AC Power Setting Index:\s*0x([0-9a-fA-F]+)", out)
+    dc_m = re.search(r"Current DC Power Setting Index:\s*0x([0-9a-fA-F]+)", out)
+    ac_sec = int(ac_m.group(1), 16) if ac_m else None
+    dc_sec = int(dc_m.group(1), 16) if dc_m else None
+    return ac_sec, dc_sec
+
+
+def get_power_timeouts() -> Dict[str, Any]:
+    """Return Windows Screen Off (VIDEOIDLE) and Sleep (STANDBYIDLE) timeouts for Battery (DC) & Plugged in (AC)."""
+    if not IS_WINDOWS:
+        return {
+            "screen_ac_sec": 300,
+            "screen_dc_sec": 180,
+            "sleep_ac_sec": 0,
+            "sleep_dc_sec": 0,
+            "screen_ac_label": "5 phút",
+            "screen_dc_label": "3 phút",
+            "sleep_ac_label": "Never (Không tắt)",
+            "sleep_dc_label": "Never (Không tắt)",
+            "all_never": False,
+        }
+    try:
+        sc_ac, sc_dc = _query_powercfg_ac_dc("SUB_VIDEO", "VIDEOIDLE")
+        sl_ac, sl_dc = _query_powercfg_ac_dc("SUB_SLEEP", "STANDBYIDLE")
+        vals = [sc_ac, sc_dc, sl_ac, sl_dc]
+        all_never = all(v == 0 for v in vals)
+        return {
+            "screen_ac_sec": sc_ac,
+            "screen_dc_sec": sc_dc,
+            "sleep_ac_sec": sl_ac,
+            "sleep_dc_sec": sl_dc,
+            "screen_ac_label": _format_timeout_label(sc_ac),
+            "screen_dc_label": _format_timeout_label(sc_dc),
+            "sleep_ac_label": _format_timeout_label(sl_ac),
+            "sleep_dc_label": _format_timeout_label(sl_dc),
+            "all_never": all_never,
+        }
+    except Exception:
+        return {
+            "screen_ac_sec": None,
+            "screen_dc_sec": None,
+            "sleep_ac_sec": None,
+            "sleep_dc_sec": None,
+            "screen_ac_label": "Không rõ",
+            "screen_dc_label": "Không rõ",
+            "sleep_ac_label": "Không rõ",
+            "sleep_dc_label": "Không rõ",
+            "all_never": False,
+        }
+
+
+def disable_sleep_and_screen_off() -> Dict[str, Any]:
+    """Set Screen Off and Sleep timeouts to 0 (Never) for both Battery (DC) and Plugged in (AC)."""
+    if not IS_WINDOWS:
+        return {
+            "ok": True,
+            "timeouts": {
+                "screen_ac_sec": 0,
+                "screen_dc_sec": 0,
+                "sleep_ac_sec": 0,
+                "sleep_dc_sec": 0,
+                "screen_ac_label": "Never (Không tắt)",
+                "screen_dc_label": "Never (Không tắt)",
+                "sleep_ac_label": "Never (Không tắt)",
+                "sleep_dc_label": "Never (Không tắt)",
+                "all_never": True,
+            },
+            "message": "[Mock] Đã tắt tự tắt màn hình & Sleep cho cả Battery và Plug-in.",
+        }
+    try:
+        cmds = [
+            ["powercfg", "/change", "monitor-timeout-ac", "0"],
+            ["powercfg", "/change", "monitor-timeout-dc", "0"],
+            ["powercfg", "/change", "standby-timeout-ac", "0"],
+            ["powercfg", "/change", "standby-timeout-dc", "0"],
+            ["powercfg", "/setacvalueindex", "SCHEME_CURRENT", "SUB_VIDEO", "VIDEOIDLE", "0"],
+            ["powercfg", "/setdcvalueindex", "SCHEME_CURRENT", "SUB_VIDEO", "VIDEOIDLE", "0"],
+            ["powercfg", "/setacvalueindex", "SCHEME_CURRENT", "SUB_SLEEP", "STANDBYIDLE", "0"],
+            ["powercfg", "/setdcvalueindex", "SCHEME_CURRENT", "SUB_SLEEP", "STANDBYIDLE", "0"],
+            ["powercfg", "/setactive", "SCHEME_CURRENT"],
+        ]
+        for cmd in cmds:
+            subprocess.run(cmd, capture_output=True, check=False)
+
+        after = get_power_timeouts()
+        ok = bool(after.get("all_never"))
+        msg = (
+            "Đã tắt tự tắt màn hình & Sleep (Never) cho cả Pin (Battery) và Cắm sạc (Plug-in)."
+            if ok
+            else "Đã gửi lệnh tắt Screen Off & Sleep nhưng một số mục chưa chuyển về 0 (cần quyền Admin)."
+        )
+        return {"ok": ok, "timeouts": after, "message": msg}
+    except Exception as exc:
+        return {"ok": False, "timeouts": get_power_timeouts(), "message": str(exc)}
+
+
 def get_antivirus_products() -> List[Dict[str, Any]]:
     """Query Windows SecurityCenter2 for installed Antivirus (Defender, McAfee, Kaspersky, etc.)."""
     if not IS_WINDOWS:

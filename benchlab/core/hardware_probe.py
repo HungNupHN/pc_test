@@ -19,6 +19,7 @@ from benchlab.core.system_tuner import (
     check_all_access,
     get_antivirus_products,
     get_power_mode,
+    get_power_timeouts,
 )
 from benchlab.core.tool_installer import INSTALL_RECIPES, can_auto_install
 
@@ -248,6 +249,7 @@ class WindowsHardwareProbe:
         sw = software_checks if software_checks is not None else self.get_software_checks(refresh=refresh)
         ready = sum(1 for item in sw if item["status"] == "pass")
         power_mode = get_power_mode()
+        power_timeouts = get_power_timeouts()
         if self._cached_av is None or refresh:
             self._cached_av = get_antivirus_products()
         av_list = self._cached_av
@@ -274,6 +276,20 @@ class WindowsHardwareProbe:
                 "value": POWER_LABELS.get(power_mode, power_mode),
                 "status": "pass" if power_mode == "best_performance" else "warn",
                 "detail": "Nên chuyển sang Best Performance khi đo hiệu năng, hoặc Best Power Efficiency + Energy Saver khi test pin.",
+            },
+            {
+                "id": "sleep_screen",
+                "label": "Tắt Màn Hình & Ngủ (Battery / Plug-in)",
+                "value": (
+                    f"Screen: Pin {power_timeouts['screen_dc_label']} · Sạc {power_timeouts['screen_ac_label']} | "
+                    f"Sleep: Pin {power_timeouts['sleep_dc_label']} · Sạc {power_timeouts['sleep_ac_label']}"
+                ),
+                "status": "pass" if power_timeouts["all_never"] else "warn",
+                "detail": (
+                    "Đã đặt Never cho cả Battery (Pin) và Plug-in (Cắm sạc)."
+                    if power_timeouts["all_never"]
+                    else "Màn hình hoặc Sleep vẫn đang có hẹn giờ — bấm 'Turn Off Sleep & Screen Off' ở dưới."
+                ),
             },
             {
                 "id": "antivirus",

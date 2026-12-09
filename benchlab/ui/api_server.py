@@ -31,8 +31,10 @@ from benchlab.core.paths import get_app_root, get_bundle_root
 from benchlab.core.system_tuner import (
     add_defender_exclusion,
     check_all_access,
+    disable_sleep_and_screen_off,
     get_antivirus_products,
     get_power_mode,
+    get_power_timeouts,
     open_uac_settings,
     open_windows_security,
     relaunch_as_admin,
@@ -756,6 +758,27 @@ def create_app(mock_mode: bool = True, remote_pin: Optional[str] = None) -> Fast
             return {"ok": True, "message": "[Mock] Đã mở User Account Control Settings"}
         return open_uac_settings()
 
+    @app.post("/api/system/disable-sleep-screen")
+    async def api_disable_sleep_screen() -> Dict[str, Any]:
+        if runtime.mock_mode:
+            runtime._mock_sleep_screen_off = True
+            timeouts = {
+                "screen_ac_sec": 0,
+                "screen_dc_sec": 0,
+                "sleep_ac_sec": 0,
+                "sleep_dc_sec": 0,
+                "screen_ac_label": "Never (Không tắt)",
+                "screen_dc_label": "Never (Không tắt)",
+                "sleep_ac_label": "Never (Không tắt)",
+                "sleep_dc_label": "Never (Không tắt)",
+                "all_never": True,
+            }
+            await runtime._emit_log("INFO", "[Mock] Đã tắt Screen Off & Sleep (Never) cho cả Battery và Plug-in.")
+            return {"ok": True, "timeouts": timeouts, "message": "[Mock] Đã tắt Screen Off & Sleep (Never) cho cả Battery và Plug-in."}
+        res = await asyncio.to_thread(disable_sleep_and_screen_off)
+        await runtime._emit_log("INFO" if res.get("ok") else "WARN", res.get("message", ""))
+        return res
+
     @app.post("/api/system/elevate-admin")
     async def api_elevate_admin() -> Dict[str, Any]:
         if runtime.mock_mode:
@@ -836,6 +859,36 @@ def create_app(mock_mode: bool = True, remote_pin: Optional[str] = None) -> Fast
         if runtime.mock_mode:
             sw_checks = runtime.hardware.get_software_checks()
             preflight = runtime.hardware.get_preflight_checks(current_cpu_temp=cpu_temp)
+            mock_off = bool(getattr(runtime, "_mock_sleep_screen_off", False))
+            if mock_off:
+                power_timeouts = {
+                    "screen_ac_sec": 0,
+                    "screen_dc_sec": 0,
+                    "sleep_ac_sec": 0,
+                    "sleep_dc_sec": 0,
+                    "screen_ac_label": "Never (Không tắt)",
+                    "screen_dc_label": "Never (Không tắt)",
+                    "sleep_ac_label": "Never (Không tắt)",
+                    "sleep_dc_label": "Never (Không tắt)",
+                    "all_never": True,
+                }
+                for item in preflight:
+                    if item.get("id") == "sleep_screen":
+                        item["value"] = "Screen: Pin Never (Không tắt) · Sạc Never (Không tắt) | Sleep: Pin Never (Không tắt) · Sạc Never (Không tắt)"
+                        item["status"] = "pass"
+                        item["detail"] = "Đã đặt Never cho cả Battery (Pin) và Plug-in (Cắm sạc)."
+            else:
+                power_timeouts = {
+                    "screen_ac_sec": 300,
+                    "screen_dc_sec": 180,
+                    "sleep_ac_sec": 0,
+                    "sleep_dc_sec": 0,
+                    "screen_ac_label": "5 phút",
+                    "screen_dc_label": "3 phút",
+                    "sleep_ac_label": "Never (Không tắt)",
+                    "sleep_dc_label": "Never (Không tắt)",
+                    "all_never": False,
+                }
             av_list = [{"name": "Windows Defender (Mock)", "enabled": True, "is_defender": True}]
         else:
             sw_checks = await asyncio.to_thread(runtime.hardware.get_software_checks, refresh=refresh)
@@ -845,6 +898,7 @@ def create_app(mock_mode: bool = True, remote_pin: Optional[str] = None) -> Fast
                 software_checks=sw_checks,
                 refresh=refresh,
             )
+            power_timeouts = await asyncio.to_thread(get_power_timeouts)
             av_list = runtime.hardware._cached_av or get_antivirus_products()
         return {
             "mode": "mock" if runtime.mock_mode else "windows",
@@ -853,6 +907,7 @@ def create_app(mock_mode: bool = True, remote_pin: Optional[str] = None) -> Fast
             "preflight_checks": preflight,
             "software_checks": sw_checks,
             "power_mode": "best_performance" if runtime.mock_mode else get_power_mode(),
+            "power_timeouts": power_timeouts,
             "antivirus": av_list,
             "run_tag": runtime.run_tag,
             "run_path_preview": runtime.get_run_path_preview(),
