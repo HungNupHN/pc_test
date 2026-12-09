@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional
 
 import psutil
 
+from benchlab.core.paths import get_app_root
 from benchlab.core.system_tuner import (
     POWER_LABELS,
     check_all_access,
@@ -22,7 +23,7 @@ from benchlab.core.system_tuner import (
 from benchlab.core.tool_installer import INSTALL_RECIPES, can_auto_install
 
 IS_WINDOWS = sys.platform == "win32"
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = get_app_root()
 TOOLS_DIR = PROJECT_ROOT / "tools"
 VIRTUAL_GPU_KEYWORDS = ("parsec", "microsoft basic", "virtual", "remote", "spacedesk", "vnc")
 
@@ -509,30 +510,45 @@ class WindowsHardwareProbe:
         reg_entries = self._scan_uninstall_registry()
         steam_libs = self._get_steam_library_paths()
 
+        # (tool_id, group, name, tier, method, paths, cli_names, reg_kws, steam_subs)
         specs = [
-            ("hwinfo64", "HWiNFO64 Portable (Free)", "Core Telemetry", "Auto-CSV (-l)", [r"{TOOLS}\hwinfo64\HWiNFO64.exe", r"C:\Program Files\HWiNFO64\HWiNFO64.exe"], ["HWiNFO64.exe"], ["hwinfo"], []),
-            ("lhm", "LibreHardwareMonitor", "Fallback Telemetry", "DLL / WMI", [r"{TOOLS}\lhm\LibreHardwareMonitor.exe", r"{TOOLS}\lhm\LibreHardwareMonitorLib.dll"], ["LibreHardwareMonitor.exe", "LibreHardwareMonitorLib.dll"], ["librehardware"], []),
-            ("batterymon", "BatteryMon (PassMark)", "Battery / Telemetry", "App / Log", [r"C:\Program Files (x86)\BatteryMon\BatteryMon.exe", r"C:\Program Files\BatteryMon\BatteryMon.exe", r"{TOOLS}\batterymon\BatteryMon.exe"], ["BatteryMon.exe"], ["batterymon"], []),
-            ("cinebench_r23", "Cinebench R23", "Synthetic CPU", "CLI + GUI Visual", [r"{TOOLS}\cinebench_r23\Cinebench.exe", r"{TOOLS}\cinebench_r23\*\Cinebench.exe", r"C:\Program Files\CinebenchR23\Cinebench.exe"], [], ["cinebench r23"], []),
-            ("cinebench_2024", "Cinebench 2024", "Synthetic CPU/GPU", "CLI + GUI Visual", [r"{TOOLS}\cinebench_2024\Cinebench.exe", r"{TOOLS}\cinebench_2024\*\Cinebench.exe", r"{TOOLS}\cinebench_2024\*\*\Cinebench.exe", r"C:\Program Files\Maxon Cinebench 2024\Cinebench.exe"], [], ["cinebench 2024"], []),
-            ("cinebench_2026", "Cinebench 2026 (Store)", "Synthetic CPU/GPU", "MS Store AppX", [r"%LOCALAPPDATA%\Microsoft\WindowsApps\*Cinebench*.exe"], [], ["cinebench"], []),
-            ("geekbench6", "Geekbench 6 Free", "Synthetic CPU/GPU", "Hybrid GUI", [r"C:\Program Files\Geekbench 6\Geekbench 6.exe", r"C:\Program Files (x86)\Geekbench 6\Geekbench 6.exe", r"{TOOLS}\geekbench6\Geekbench 6.exe"], ["Geekbench 6.exe", "geekbench6.exe"], ["geekbench 6"], []),
-            ("sevenzip", "7-Zip CLI (7z.exe)", "Synthetic CPU", "CLI (7z b)", [r"{TOOLS}\7zip\7z.exe", r"C:\Program Files\7-Zip\7z.exe"], ["7z.exe"], ["7-zip"], []),
-            ("fio", "FIO (Flexible I/O)", "Synthetic Storage", "CLI JSON", [r"{TOOLS}\fio\fio.exe", r"C:\Program Files\fio\fio.exe"], ["fio.exe"], ["fio"], []),
-            ("crystaldiskmark", "CrystalDiskMark 8", "Storage (GUI)", "Hybrid GUI", [r"{TOOLS}\cdm8\DiskMark64.exe", r"C:\Program Files\CrystalDiskMark8\DiskMark64.exe", r"C:\Program Files\CrystalDiskMark*\DiskMark64.exe"], ["DiskMark64.exe", "DiskMark64A.exe"], ["crystaldiskmark"], []),
-            ("3dmark_demo", "3DMark (Steam Demo / Full)", "GPU Synthetic", "Hybrid GUI + OCR", [r"C:\Program Files (x86)\Steam\steamapps\common\3DMark\3DMark.exe"], ["3DMark.exe", "3DMarkCmd.exe"], ["3dmark"], [r"3DMark\3DMark.exe", r"3DMark\bin\x64\3DMark.exe"]),
-            ("furmark2", "FurMark 2", "GPU Synthetic", "CLI + GUI Visual", [r"{TOOLS}\furmark2\FurMark_GUI.exe", r"C:\Program Files\Geeks3D\FurMark2_x64\FurMark_GUI.exe", r"C:\Program Files\Geeks3D\FurMark2*\FurMark*.exe"], ["FurMark_GUI.exe", "FurMark.exe", "furmark.exe"], ["furmark"], []),
-            ("gravitymark", "GravityMark", "GPU Synthetic", "CLI", [r"{TOOLS}\gravitymark\GravityMark.exe", r"C:\Program Files\GravityMark\GravityMark.exe", r"C:\Program Files\GravityMark\bin\GravityMark.exe", r"C:\Program Files\Tellusim\GravityMark\GravityMark.exe", r"C:\Program Files\Tellusim\GravityMark\bin\GravityMark.exe"], ["GravityMark.exe", "GravityMark_x64.exe"], ["gravitymark"], []),
-            ("blender", "Blender", "GPU & Work", "CLI", [r"C:\Program Files\Blender Foundation\Blender *\blender.exe"], ["blender.exe"], ["blender"], []),
-            ("davinci_resolve", "DaVinci Resolve", "Real-World Work", "Python API", [r"C:\Program Files\Blackmagic Design\DaVinci Resolve\Resolve.exe"], ["Resolve.exe"], ["davinci resolve"], []),
-            ("ffmpeg", "FFmpeg 4K Media", "Real-World Work", "CLI", [r"{TOOLS}\ffmpeg\ffmpeg.exe"], ["ffmpeg.exe"], ["ffmpeg"], []),
-            ("llama_bench", "llama-bench (llama.cpp)", "Local AI", "CLI JSON", [r"{TOOLS}\llama_cpp\llama-bench.exe"], ["llama-bench.exe"], ["llama.cpp"], []),
-            ("presentmon", "Intel PresentMon v2", "Gaming", "CLI ETW", [r"{TOOLS}\presentmon\PresentMon.exe"], ["PresentMon.exe"], ["presentmon"], []),
-            ("revoltg", "RevoltG (Steam Launcher)", "Gaming Launcher", "Desktop App", [r"%LOCALAPPDATA%\Programs\RevoltG\RevoltG.exe", r"C:\Program Files\RevoltG\RevoltG.exe", r"{TOOLS}\revoltg\RevoltG.exe"], ["RevoltG.exe"], ["revoltg"], []),
-            ("pugetbench_creators", "PugetBench for Creators", "Real-World Work", "CLI / App", [r"%LOCALAPPDATA%\Programs\PugetBench for Creators\PugetBench for Creators.exe", r"C:\Program Files\PugetBench for Creators\PugetBench for Creators.exe", r"{TOOLS}\pugetbench\PugetBench for Creators.exe"], ["PugetBench for Creators.exe", "pugetbench-cli.exe"], ["pugetbench"], []),
+            # --- Cột 1: Phần mềm cơ bản (Core, Synthetic & Launchers) ---
+            ("hwinfo64", "core", "HWiNFO64 Portable (Free)", "Core Telemetry", "Auto-CSV", [r"{TOOLS}\hwinfo64\HWiNFO64.exe", r"C:\Program Files\HWiNFO64\HWiNFO64.exe"], ["HWiNFO64.exe"], ["hwinfo"], []),
+            ("lhm", "core", "LibreHardwareMonitor", "Fallback Telemetry", "HTTP / WMI", [r"{TOOLS}\lhm\LibreHardwareMonitor.exe", r"{TOOLS}\lhm\LibreHardwareMonitorLib.dll"], ["LibreHardwareMonitor.exe", "LibreHardwareMonitorLib.dll"], ["librehardware"], []),
+            ("batterymon", "core", "BatteryMon (PassMark)", "Battery / Telemetry", "App / Log", [r"C:\Program Files (x86)\BatteryMon\BatteryMon.exe", r"C:\Program Files\BatteryMon\BatteryMon.exe", r"{TOOLS}\batterymon\BatteryMon.exe"], ["BatteryMon.exe"], ["batterymon"], []),
+            ("presentmon", "core", "Intel PresentMon v2", "Gaming Telemetry", "CLI ETW", [r"{TOOLS}\presentmon\PresentMon.exe"], ["PresentMon.exe"], ["presentmon"], []),
+            ("cinebench_r23", "core", "Cinebench R23", "Synthetic CPU", "CLI + GUI Visual", [r"{TOOLS}\cinebench_r23\Cinebench.exe", r"{TOOLS}\cinebench_r23\*\Cinebench.exe", r"C:\Program Files\CinebenchR23\Cinebench.exe"], [], ["cinebench r23"], []),
+            ("cinebench_2024", "core", "Cinebench 2024", "Synthetic CPU/GPU", "CLI + GUI Visual", [r"{TOOLS}\cinebench_2024\Cinebench.exe", r"{TOOLS}\cinebench_2024\*\Cinebench.exe", r"{TOOLS}\cinebench_2024\*\*\Cinebench.exe", r"C:\Program Files\Maxon Cinebench 2024\Cinebench.exe"], [], ["cinebench 2024"], []),
+            ("cinebench_2026", "core", "Cinebench 2026 (Store)", "Synthetic CPU/GPU", "MS Store AppX", [r"%LOCALAPPDATA%\Microsoft\WindowsApps\*Cinebench*.exe"], [], ["cinebench"], []),
+            ("geekbench6", "core", "Geekbench 6 Free", "Synthetic CPU/GPU", "Hybrid GUI", [r"C:\Program Files\Geekbench 6\Geekbench 6.exe", r"C:\Program Files (x86)\Geekbench 6\Geekbench 6.exe", r"{TOOLS}\geekbench6\Geekbench 6.exe"], ["Geekbench 6.exe", "geekbench6.exe"], ["geekbench 6"], []),
+            ("sevenzip", "core", "7-Zip CLI (7z.exe)", "Synthetic CPU", "CLI (7z b)", [r"{TOOLS}\7zip\7z.exe", r"C:\Program Files\7-Zip\7z.exe"], ["7z.exe"], ["7-zip"], []),
+            ("fio", "core", "FIO (Flexible I/O)", "Synthetic Storage", "CLI JSON", [r"{TOOLS}\fio\fio.exe", r"C:\Program Files\fio\fio.exe"], ["fio.exe"], ["fio"], []),
+            ("crystaldiskmark", "core", "CrystalDiskMark 8", "Storage (GUI)", "Hybrid GUI", [r"{TOOLS}\cdm8\DiskMark64.exe", r"C:\Program Files\CrystalDiskMark8\DiskMark64.exe", r"C:\Program Files\CrystalDiskMark*\DiskMark64.exe"], ["DiskMark64.exe", "DiskMark64A.exe"], ["crystaldiskmark"], []),
+            ("3dmark_demo", "core", "3DMark (Steam Demo / Full)", "GPU Synthetic", "Hybrid GUI + OCR", [r"C:\Program Files (x86)\Steam\steamapps\common\3DMark\3DMark.exe"], ["3DMark.exe", "3DMarkCmd.exe"], ["3dmark"], [r"3DMark\3DMark.exe", r"3DMark\bin\x64\3DMark.exe"]),
+            ("furmark2", "core", "FurMark 2", "GPU Synthetic", "CLI + GUI Visual", [r"{TOOLS}\furmark2\FurMark_GUI.exe", r"C:\Program Files\Geeks3D\FurMark2_x64\FurMark_GUI.exe", r"C:\Program Files\Geeks3D\FurMark2*\FurMark*.exe"], ["FurMark_GUI.exe", "FurMark.exe", "furmark.exe"], ["furmark"], []),
+            ("gravitymark", "core", "GravityMark", "GPU Synthetic", "CLI", [r"{TOOLS}\gravitymark\GravityMark.exe", r"C:\Program Files\GravityMark\GravityMark.exe", r"C:\Program Files\GravityMark\bin\GravityMark.exe", r"C:\Program Files\Tellusim\GravityMark\GravityMark.exe", r"C:\Program Files\Tellusim\GravityMark\bin\GravityMark.exe"], ["GravityMark.exe", "GravityMark_x64.exe"], ["gravitymark"], []),
+            ("pugetbench_creators", "core", "PugetBench for Creators", "Direct Bench", "CLI / App", [r"%LOCALAPPDATA%\Programs\PugetBench for Creators\PugetBench for Creators.exe", r"C:\Program Files\PugetBench for Creators\PugetBench for Creators.exe", r"{TOOLS}\pugetbench\PugetBench for Creators.exe"], ["PugetBench for Creators.exe", "pugetbench-cli.exe"], ["pugetbench"], []),
+            ("ffmpeg", "core", "FFmpeg 4K Media", "Direct Bench", "CLI", [r"{TOOLS}\ffmpeg\ffmpeg.exe"], ["ffmpeg.exe"], ["ffmpeg"], []),
+            ("llama_bench", "core", "llama-bench (llama.cpp)", "Direct Bench (AI)", "CLI JSON", [r"{TOOLS}\llama_cpp\llama-bench.exe"], ["llama-bench.exe"], ["llama.cpp"], []),
+            ("steam", "core", "Steam", "Game Launcher", "Desktop App", [r"C:\Program Files (x86)\Steam\steam.exe", r"C:\Program Files\Steam\steam.exe"], ["steam.exe"], ["steam"], []),
+            ("revoltg", "core", "RevoltG (Steam Launcher)", "Game Launcher", "Desktop App", [r"%LOCALAPPDATA%\Programs\RevoltG\RevoltG.exe", r"C:\Program Files\RevoltG\RevoltG.exe", r"{TOOLS}\revoltg\RevoltG.exe"], ["RevoltG.exe"], ["revoltg"], []),
+
+            # --- Cột 2: Phần mềm mục tiêu (Target Work Apps) ---
+            ("adobe_photoshop", "target", "Adobe Photoshop", "Target Work App", "JSX / PugetBench", [r"C:\Program Files\Adobe\Adobe Photoshop *\Photoshop.exe"], ["Photoshop.exe"], ["adobe photoshop"], []),
+            ("adobe_premiere", "target", "Adobe Premiere Pro", "Target Work App", "CEP / PugetBench", [r"C:\Program Files\Adobe\Adobe Premiere Pro *\Adobe Premiere Pro.exe"], ["Adobe Premiere Pro.exe"], ["adobe premiere pro"], []),
+            ("adobe_after_effects", "target", "Adobe After Effects", "Target Work App", "JSX / PugetBench", [r"C:\Program Files\Adobe\Adobe After Effects *\Support Files\AfterFX.exe"], ["AfterFX.exe"], ["adobe after effects"], []),
+            ("adobe_lightroom", "target", "Adobe Lightroom Classic", "Target Work App", "Lua SDK", [r"C:\Program Files\Adobe\Adobe Lightroom Classic\Lightroom.exe"], ["Lightroom.exe"], ["adobe lightroom classic"], []),
+            ("davinci_resolve", "target", "DaVinci Resolve", "Target Work App", "Python API", [r"C:\Program Files\Blackmagic Design\DaVinci Resolve\Resolve.exe"], ["Resolve.exe"], ["davinci resolve"], []),
+            ("blender", "target", "Blender", "Target Work App", "CLI", [r"C:\Program Files\Blender Foundation\Blender *\blender.exe"], ["blender.exe"], ["blender"], []),
+
+            # --- Cột 3: Game (Benchmark Games) ---
+            ("game_cyberpunk_2077", "game", "Cyberpunk 2077", "Benchmark Game", "PresentMon v2", [r"C:\Program Files (x86)\Steam\steamapps\common\Cyberpunk 2077\bin\x64\Cyberpunk2077.exe"], [], ["cyberpunk 2077"], [r"Cyberpunk 2077\bin\x64\Cyberpunk2077.exe"]),
+            ("game_wukong", "game", "Black Myth: Wukong", "Benchmark Game", "PresentMon v2", [r"C:\Program Files (x86)\Steam\steamapps\common\BlackMythWukong\b1.exe"], [], ["black myth"], [r"BlackMythWukong\b1.exe", r"Black Myth Wukong Benchmark Tool\b1.exe"]),
+            ("game_sotr", "game", "Shadow of the Tomb Raider", "Benchmark Game", "PresentMon v2", [r"C:\Program Files (x86)\Steam\steamapps\common\Shadow of the Tomb Raider\SOTTR.exe"], [], ["shadow of the tomb raider"], [r"Shadow of the Tomb Raider\SOTTR.exe"]),
+            ("game_cs2", "game", "Counter-Strike 2", "Benchmark Game", "PresentMon v2", [r"C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive\game\bin\win64\cs2.exe"], [], ["counter-strike 2"], [r"Counter-Strike Global Offensive\game\bin\win64\cs2.exe"]),
         ]
         results = []
-        for tool_id, name, tier, method, paths, cli_names, reg_kws, steam_subs in specs:
+        for tool_id, group, name, tier, method, paths, cli_names, reg_kws, steam_subs in specs:
             found, reg_ver = self._find_first(
                 paths,
                 cli_names=cli_names,
@@ -551,6 +567,7 @@ class WindowsHardwareProbe:
             results.append(
                 {
                     "id": tool_id,
+                    "group": group,
                     "name": name,
                     "tier": tier,
                     "method": method,

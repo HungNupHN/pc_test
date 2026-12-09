@@ -21,7 +21,11 @@ import uvicorn
 
 from benchlab import __version__
 from benchlab.core.system_tuner import is_admin, set_power_mode
-from benchlab.core.win32_minimal import GlobalHotkeyWatchdog, enable_per_monitor_dpi_v2
+from benchlab.core.win32_minimal import (
+    GlobalHotkeyWatchdog,
+    disable_console_quick_edit,
+    enable_per_monitor_dpi_v2,
+)
 from benchlab.ui.api_server import create_app
 
 
@@ -97,7 +101,10 @@ def _ensure_admin_on_windows() -> None:
     if sys.platform != "win32" or is_admin():
         return
     args_str = " ".join(f'"{a}"' if " " in a else a for a in sys.argv[1:])
-    params = f'"{sys.argv[0]}" {args_str} --no-elevate'.strip()
+    if getattr(sys, "frozen", False):
+        params = f"{args_str} --no-elevate".strip()
+    else:
+        params = f'"{sys.argv[0]}" {args_str} --no-elevate'.strip()
     rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, params, None, 1)
     if rc > 32:
         sys.exit(0)
@@ -118,6 +125,7 @@ def main() -> None:
     is_windows = sys.platform == "win32"
     if is_windows:
         enable_per_monitor_dpi_v2()
+        disable_console_quick_edit()
 
     args = parse_args()
     mock_mode = args.mock or (not is_windows)
@@ -179,7 +187,10 @@ def main() -> None:
 
         def _restart() -> None:
             import subprocess as _sp
-            _sp.Popen([sys.executable, str(app.state.runtime.__class__.__module__ and __file__), "--remote"], creationflags=0x00000010)
+            if getattr(sys, "frozen", False):
+                _sp.Popen([sys.executable, "--remote"], creationflags=0x00000010)
+            else:
+                _sp.Popen([sys.executable, str(__file__), "--remote"], creationflags=0x00000010)
             _quit()
 
         use_headless = True

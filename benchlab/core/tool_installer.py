@@ -10,22 +10,14 @@ import sys
 import urllib.request
 import zipfile
 from pathlib import Path
-from typing import Any, Callable, Coroutine, Dict
+from typing import Any, Callable, Coroutine, Dict, Optional
 from urllib.parse import urljoin
 
-import yaml
+from benchlab.core.paths import get_app_root
 
 IS_WINDOWS = sys.platform == "win32"
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = get_app_root()
 TOOLS_DIR = PROJECT_ROOT / "tools"
-LAB_VERSIONS_PATH = Path(__file__).resolve().parents[1] / "config" / "lab_versions.yaml"
-
-
-def load_version_policy() -> Dict[str, Dict[str, Any]]:
-    if not LAB_VERSIONS_PATH.exists():
-        return {}
-    data = yaml.safe_load(LAB_VERSIONS_PATH.read_text(encoding="utf-8")) or {}
-    return data.get("tools", {})
 
 # winget exit code 0x8A15002B (2316632107 unsigned / -1978335189 signed) = already installed, no newer upgrade
 WINGET_ALREADY_OK = {0, 2316632107, -1978335189}
@@ -81,6 +73,7 @@ INSTALL_RECIPES: Dict[str, Dict[str, Any]] = {
         "winget_id": "9PGZKJC81Q7J",
         "label": "Cinebench 2026 (Microsoft Store)",
     },
+    "steam": {"type": "winget", "winget_id": "Valve.Steam", "label": "Steam"},
     "revoltg": {
         "type": "direct_exe_installer",
         "url": "https://dl.revolt.vn/RevoltG.Installer.exe",
@@ -89,11 +82,12 @@ INSTALL_RECIPES: Dict[str, Dict[str, Any]] = {
         "label": "RevoltG (Steam Game Launcher)",
     },
     "pugetbench_creators": {
-        "type": "direct_exe_installer",
-        "url": "https://download.pugetsystems.com/pugetbench/pugetbench_creators/PugetBench%20for%20Creators_1.4.50_x64-setup.exe",
+        "type": "ps_scrape_exe",
+        "page_url": "https://www.pugetsystems.com/pugetbench/creators/",
+        "pattern": r"https?://[^\"'<> ]+PugetBench[^\"'<> ]*\.exe",
         "dest_dir": "pugetbench",
-        "exe_name": "PugetBench_Creators_1.4.50_setup.exe",
-        "label": "PugetBench for Creators (1.4.50)",
+        "exe_name": "PugetBench_Creators_Latest_setup.exe",
+        "label": "PugetBench for Creators (Latest)",
     },
     "batterymon": {
         "type": "winget_with_url_fallback",
@@ -112,6 +106,46 @@ INSTALL_RECIPES: Dict[str, Dict[str, Any]] = {
         "type": "manual_url",
         "url": "https://www.blackmagicdesign.com/products/davinciresolve",
         "label": "DaVinci Resolve",
+    },
+    "adobe_photoshop": {
+        "type": "manual_url",
+        "url": "https://www.adobe.com/products/photoshop.html",
+        "label": "Adobe Photoshop",
+    },
+    "adobe_premiere": {
+        "type": "manual_url",
+        "url": "https://www.adobe.com/products/premiere.html",
+        "label": "Adobe Premiere Pro",
+    },
+    "adobe_after_effects": {
+        "type": "manual_url",
+        "url": "https://www.adobe.com/products/aftereffects.html",
+        "label": "Adobe After Effects",
+    },
+    "adobe_lightroom": {
+        "type": "manual_url",
+        "url": "https://www.adobe.com/products/photoshop-lightroom-classic.html",
+        "label": "Adobe Lightroom Classic",
+    },
+    "game_cyberpunk_2077": {
+        "type": "manual_url",
+        "url": "https://store.steampowered.com/app/1091500/Cyberpunk_2077/",
+        "label": "Cyberpunk 2077",
+    },
+    "game_wukong": {
+        "type": "manual_url",
+        "url": "https://store.steampowered.com/app/2358720/Black_Myth_Wukong/",
+        "label": "Black Myth: Wukong",
+    },
+    "game_sotr": {
+        "type": "manual_url",
+        "url": "https://store.steampowered.com/app/750920/Shadow_of_the_Tomb_Raider_Definitive_Edition/",
+        "label": "Shadow of the Tomb Raider",
+    },
+    "game_cs2": {
+        "type": "manual_url",
+        "url": "https://store.steampowered.com/app/730/CounterStrike_2/",
+        "label": "Counter-Strike 2",
     },
 }
 
@@ -179,14 +213,30 @@ async def _try_extract_cinebench2024_from_downloads(
         return False
 
 
-async def _run_powershell(ps_script: str) -> tuple[int, str]:
+async def _run_powershell(
+    ps_script: str,
+    log_cb: Optional[Callable[[str, str], Coroutine[Any, Any, None]]] = None,
+    prefix: str = "",
+) -> tuple[int, str]:
     proc = await asyncio.create_subprocess_exec(
         "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
     )
-    out, _ = await proc.communicate()
-    return proc.returncode or 0, out.decode("utf-8", errors="replace").strip()
+    lines: list[str] = []
+    assert proc.stdout is not None
+    while True:
+        raw = await proc.stdout.readline()
+        if not raw:
+            break
+        text = raw.decode("utf-8", errors="replace").strip()
+        if text:
+            lines.append(text)
+            if log_cb is not None:
+                msg = f"[{prefix}] {text}" if prefix else text
+                await log_cb("INFO", msg)
+    rc = await proc.wait()
+    return rc or 0, "\n".join(lines).strip()
 
 
 async def install_tool(
@@ -265,17 +315,11 @@ async def install_tool(
 
     if rtype == "winget":
         winget_id = recipe["winget_id"]
-        policy = load_version_policy().get(tool_id, {})
-        pinned_ver = policy.get("pinned_version") if policy.get("policy") == "pinned" else None
-
-        ver_note = f" (Pinned v{pinned_ver})" if pinned_ver else " (Latest)"
-        await log_cb("INFO", f"Đang kiểm tra/cài đặt qua winget: {winget_id}{ver_note}...")
+        await log_cb("INFO", f"Đang chạy winget (Always Latest): {winget_id}...")
         cmd = [
             "winget", "install", "--id", winget_id, "-e",
             "--silent", "--accept-package-agreements", "--accept-source-agreements",
         ]
-        if pinned_ver:
-            cmd.extend(["--version", str(pinned_ver)])
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
@@ -291,7 +335,7 @@ async def install_tool(
                 await log_cb("INFO", f"[{tool_id}] {text}")
         rc = await proc.wait()
         if rc in WINGET_ALREADY_OK:
-            await log_cb("SUCCESS", f"{label} đã được cài đặt sẵn sàng!")
+            await log_cb("SUCCESS", f"{label} đã được cài đặt sẵn sàng (bản mới nhất)!")
             return {"ok": True, "tool_id": tool_id, "message": f"{label} đã sẵn sàng."}
         await log_cb("ERROR", f"winget trả về mã lỗi {rc} khi cài {label}.")
         return {"ok": False, "tool_id": tool_id, "message": f"winget lỗi {rc}"}
@@ -361,11 +405,12 @@ async def install_tool(
             f"$rel = Invoke-RestMethod 'https://api.github.com/repos/{recipe['repo']}/releases/latest'; "
             f"$asset = $rel.assets | Where-Object {{ $_.name -match '{recipe['asset_pattern']}' }} | Select-Object -First 1; "
             f"if (-not $asset) {{ throw 'Khong tim thay file release' }}; "
+            f"Write-Output ('Downloading ' + $asset.name + '...'); "
             f"Invoke-WebRequest -Uri $asset.browser_download_url -OutFile '{dest}'; "
             f"Write-Output ('Downloaded: ' + $asset.name)"
         )
-        await log_cb("INFO", f"Đang tải {label} vào {dest}...")
-        rc, msg = await _run_powershell(ps)
+        await log_cb("INFO", f"Đang tải {label} (Latest) vào {dest}...")
+        rc, msg = await _run_powershell(ps, log_cb=log_cb, prefix=tool_id)
         if rc == 0 and dest.exists():
             await log_cb("SUCCESS", f"Đã tải xong {label}: {msg}")
             return {"ok": True, "tool_id": tool_id, "message": msg}
@@ -380,13 +425,15 @@ async def install_tool(
             f"$rel = Invoke-RestMethod 'https://api.github.com/repos/{recipe['repo']}/releases/latest'; "
             f"$asset = $rel.assets | Where-Object {{ $_.name -match '{recipe['asset_pattern']}' }} | Select-Object -First 1; "
             f"if (-not $asset) {{ throw 'Khong tim thay file ZIP release' }}; "
+            f"Write-Output ('Downloading ' + $asset.name + '...'); "
             f"Invoke-WebRequest -Uri $asset.browser_download_url -OutFile '{zip_tmp}'; "
+            f"Write-Output 'Extracting archive...'; "
             f"Expand-Archive -Path '{zip_tmp}' -DestinationPath '{dest_dir}' -Force; "
             f"Remove-Item '{zip_tmp}' -Force; "
             f"Write-Output ('Installed: ' + $asset.name)"
         )
-        await log_cb("INFO", f"Đang tải & giải nén {label} vào {dest_dir}...")
-        rc, msg = await _run_powershell(ps)
+        await log_cb("INFO", f"Đang tải & giải nén {label} (Latest) vào {dest_dir}...")
+        rc, msg = await _run_powershell(ps, log_cb=log_cb, prefix=tool_id)
         if rc == 0:
             await log_cb("SUCCESS", f"Đã cài xong {label} vào {dest_dir}")
             return {"ok": True, "tool_id": tool_id, "message": msg}
@@ -401,13 +448,15 @@ async def install_tool(
             f"$rel = Invoke-RestMethod 'https://api.github.com/repos/{recipe['repo']}/releases/latest'; "
             f"$asset = $rel.assets | Where-Object {{ $_.name -match '{recipe['asset_pattern']}' }} | Select-Object -First 1; "
             f"if (-not $asset) {{ throw 'Khong tim thay file MSI release' }}; "
+            f"Write-Output ('Downloading ' + $asset.name + '...'); "
             f"Invoke-WebRequest -Uri $asset.browser_download_url -OutFile '{msi_tmp}'; "
+            f"Write-Output 'Running silent MSI installer...'; "
             f"Start-Process msiexec.exe -ArgumentList '/i', '{msi_tmp}', '/qn', '/norestart' -Wait; "
             f"Remove-Item '{msi_tmp}' -Force; "
             f"Write-Output ('Installed MSI: ' + $asset.name)"
         )
-        await log_cb("INFO", f"Đang tải & cài đặt silent {label}...")
-        rc, msg = await _run_powershell(ps)
+        await log_cb("INFO", f"Đang tải & cài đặt silent {label} (Latest)...")
+        rc, msg = await _run_powershell(ps, log_cb=log_cb, prefix=tool_id)
         if rc == 0:
             await log_cb("SUCCESS", f"Đã cài xong {label}!")
             return {"ok": True, "tool_id": tool_id, "message": msg}
@@ -419,27 +468,76 @@ async def install_tool(
         dest_dir.mkdir(parents=True, exist_ok=True)
         zip_tmp = dest_dir / "_pkg.zip"
         ps = (
+            f"Write-Output 'Downloading {recipe['url']}...'; "
             f"Invoke-WebRequest -Uri '{recipe['url']}' -OutFile '{zip_tmp}'; "
+            f"Write-Output 'Extracting archive...'; "
             f"Expand-Archive -Path '{zip_tmp}' -DestinationPath '{dest_dir}' -Force; "
             f"Remove-Item '{zip_tmp}' -Force; "
             f"Write-Output 'Extracted to {dest_dir}'"
         )
         await log_cb("INFO", f"Đang tải & giải nén {label} vào {dest_dir} (có thể mất 1-2 phút)...")
-        rc, msg = await _run_powershell(ps)
+        rc, msg = await _run_powershell(ps, log_cb=log_cb, prefix=tool_id)
         if rc == 0:
             await log_cb("SUCCESS", f"Đã cài xong {label} vào {dest_dir}")
             return {"ok": True, "tool_id": tool_id, "message": msg}
         await log_cb("ERROR", f"Tải {label} thất bại: {msg}")
         return {"ok": False, "tool_id": tool_id, "message": msg}
 
+    if rtype == "ps_scrape_exe":
+        dest_dir = TOOLS_DIR / recipe["dest_dir"]
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        exe_tmp = dest_dir / recipe.get("exe_name", "installer_latest.exe")
+        await log_cb("INFO", f"Đang tìm link tải bản mới nhất của {label} từ {recipe['page_url']}...")
+        try:
+            def _find_latest_exe_url() -> Optional[str]:
+                req = urllib.request.Request(recipe["page_url"], headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    html = resp.read().decode("utf-8", errors="replace")
+                matches = re.findall(recipe["pattern"], html)
+                return matches[0] if matches else None
+
+            dl_url = await asyncio.to_thread(_find_latest_exe_url)
+            if not dl_url:
+                import os
+                await log_cb("WARN", f"Không tìm thấy link .exe trực tiếp, mở trang tải chính thức {recipe['page_url']}...")
+                os.startfile(recipe["page_url"])
+                return {"ok": True, "tool_id": tool_id, "opened_external": True, "message": f"Đã mở {recipe['page_url']}"}
+
+            await log_cb("INFO", f"Đang tải {label} từ {dl_url}...")
+            def _dl_exe() -> None:
+                req = urllib.request.Request(dl_url, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=180) as resp, exe_tmp.open("wb") as out_f:
+                    while True:
+                        chunk = resp.read(1024 * 256)
+                        if not chunk:
+                            break
+                        out_f.write(chunk)
+
+            await asyncio.to_thread(_dl_exe)
+            await log_cb("INFO", f"Đã tải xong {exe_tmp}. Đang chạy bộ cài đặt silent...")
+            proc = await asyncio.create_subprocess_exec(
+                str(exe_tmp), "/S",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+            )
+            await proc.wait()
+            if proc.returncode == 0:
+                await log_cb("SUCCESS", f"Đã cài đặt thành công {label}!")
+                return {"ok": True, "tool_id": tool_id, "message": f"Installed {dl_url}"}
+            import os
+            await log_cb("WARN", f"Bộ cài trả về mã {proc.returncode}, mở giao diện cài đặt...")
+            os.startfile(str(exe_tmp))
+            return {"ok": True, "tool_id": tool_id, "opened_external": True, "message": f"Đã mở bộ cài {label}."}
+        except Exception as exc:
+            await log_cb("ERROR", f"Tải/cài {label} thất bại: {exc}")
+            return {"ok": False, "tool_id": tool_id, "message": str(exc)}
+
     if rtype == "ps_scrape_msi":
         dest_dir = TOOLS_DIR / recipe["dest_dir"]
         dest_dir.mkdir(parents=True, exist_ok=True)
         msi_tmp = dest_dir / "_pkg.msi"
-        policy = load_version_policy().get(tool_id, {})
-        pinned_ver = policy.get("pinned_version") if policy.get("policy") == "pinned" else None
 
-        await log_cb("INFO", f"Đang tìm link tải {label} từ {recipe['page_url']}...")
+        await log_cb("INFO", f"Đang tìm link tải bản mới nhất của {label} từ {recipe['page_url']}...")
         try:
             def _fetch_and_download() -> str:
                 req = urllib.request.Request(recipe["page_url"], headers={"User-Agent": "Mozilla/5.0"})
@@ -454,15 +552,8 @@ async def install_tool(
                 if not matches:
                     raise RuntimeError("Không tìm thấy link .msi trên trang chủ Tellusim.")
 
-                chosen = None
-                if pinned_ver:
-                    for item in matches:
-                        if item[1] == str(pinned_ver):
-                            chosen = item
-                            break
-                if chosen is None:
-                    matches.sort(key=lambda x: x[0], reverse=True)
-                    chosen = matches[0]
+                matches.sort(key=lambda x: x[0], reverse=True)
+                chosen = matches[0]
 
                 dl_url = chosen[2]
                 dl_req = urllib.request.Request(dl_url, headers={"User-Agent": "Mozilla/5.0"})

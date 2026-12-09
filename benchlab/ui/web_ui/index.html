@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BenchLab Pro — Hardware, Display &amp; Battery Benchmark Suite</title>
   <link rel="stylesheet" href="/static/css/uPlot.min.css" />
-  <link rel="stylesheet" href="/static/css/styles.css?v=26" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=33" />
 </head>
 <body>
   <div class="app-shell">
@@ -139,7 +139,7 @@
             </label>
             <label>Cooldown (°C): <input type="number" id="inputCooldown" value="52" min="35" max="75" /></label>
             <label class="toggle-label">
-              <input type="checkbox" id="chkVisualGuiMode" />
+              <input type="checkbox" id="chkVisualGuiMode" checked />
               <span>GUI Visual (YouTube)</span>
             </label>
           </div>
@@ -166,20 +166,94 @@
                 <button class="btn-success" id="btnInstallAllMissing">Cài tất cả phần mềm tự động</button>
               </div>
             </div>
-            <div class="sw-table-wrap">
-              <table class="run-table sw-table">
-                <thead>
-                  <tr>
-                    <th>Phần mềm / Tool</th>
-                    <th>Nhóm</th>
-                    <th>Phiên bản</th>
-                    <th class="col-path">Đường dẫn</th>
-                    <th style="width:96px;text-align:center;">Hành động</th>
-                  </tr>
-                </thead>
-                <tbody id="softwareTableBody"></tbody>
-              </table>
+
+            <div class="sw-columns-grid" id="swColumnsGrid">
+              <!-- Cột 1: Phần mềm cơ bản -->
+              <div class="sw-col-box" data-group="core">
+                <button type="button" class="sw-col-header" aria-expanded="true">
+                  <div class="sw-col-title-wrap">
+                    <span class="sw-col-title">1. Phần mềm cơ bản</span>
+                    <span class="sw-col-sub">Telemetry · Synthetic · Direct · Launchers</span>
+                  </div>
+                  <div class="sw-col-meta">
+                    <span class="pill pill-info sw-col-count" id="swCountCore">0/0</span>
+                    <span class="sw-accordion-chevron" aria-hidden="true">▾</span>
+                  </div>
+                </button>
+                <div class="sw-col-body">
+                  <table class="run-table sw-table">
+                    <thead>
+                      <tr>
+                        <th>Tên tool / Đường dẫn</th>
+                        <th style="width:92px;">Phiên bản</th>
+                        <th style="width:52px;text-align:center;">Tải</th>
+                      </tr>
+                    </thead>
+                    <tbody id="swBodyCore"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- Cột 2: Phần mềm mục tiêu -->
+              <div class="sw-col-box" data-group="target">
+                <button type="button" class="sw-col-header" aria-expanded="true">
+                  <div class="sw-col-title-wrap">
+                    <span class="sw-col-title">2. Phần mềm mục tiêu</span>
+                    <span class="sw-col-sub">Target Work Apps (Adobe · Resolve · Blender)</span>
+                  </div>
+                  <div class="sw-col-meta">
+                    <span class="pill pill-info sw-col-count" id="swCountTarget">0/0</span>
+                    <span class="sw-accordion-chevron" aria-hidden="true">▾</span>
+                  </div>
+                </button>
+                <div class="sw-col-body">
+                  <table class="run-table sw-table">
+                    <thead>
+                      <tr>
+                        <th>Tên tool / Đường dẫn</th>
+                        <th style="width:92px;">Phiên bản</th>
+                        <th style="width:52px;text-align:center;">Tải</th>
+                      </tr>
+                    </thead>
+                    <tbody id="swBodyTarget"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- Cột 3: Game -->
+              <div class="sw-col-box" data-group="game">
+                <button type="button" class="sw-col-header" aria-expanded="true">
+                  <div class="sw-col-title-wrap">
+                    <span class="sw-col-title">3. Game (Benchmark)</span>
+                    <span class="sw-col-sub">Gaming Plugin · PresentMon v2</span>
+                  </div>
+                  <div class="sw-col-meta">
+                    <span class="pill pill-info sw-col-count" id="swCountGame">0/0</span>
+                    <span class="sw-accordion-chevron" aria-hidden="true">▾</span>
+                  </div>
+                </button>
+                <div class="sw-col-body">
+                  <table class="run-table sw-table">
+                    <thead>
+                      <tr>
+                        <th>Tên Game / Đường dẫn</th>
+                        <th style="width:92px;">Trạng thái</th>
+                        <th style="width:52px;text-align:center;">Mở</th>
+                      </tr>
+                    </thead>
+                    <tbody id="swBodyGame"></tbody>
+                  </table>
+                </div>
+              </div>
             </div>
+          </div>
+
+          <div class="card">
+            <div class="section-row">
+              <h2>Console Log Cài đặt &amp; Tải Công cụ (Live)</h2>
+              <button class="btn-secondary" id="btnClearToolsLog" style="padding:5px 12px;font-size:12px;">Clear Log</button>
+            </div>
+            <div class="console-box sw-console-box" id="consoleLogTools"></div>
           </div>
         </div>
 
@@ -253,15 +327,50 @@
         </div>
       </section>
 
-      <!-- VIEW 3: DISPLAY & COLOR LAB (FUTURE MODULE PLACEHOLDER) -->
+      <!-- VIEW 3: DISPLAY & COLOR LAB -->
       <section class="view" id="view-display">
         <div class="card">
           <div class="section-row">
-            <h2>3. Display &amp; Color Calibration Lab</h2>
-            <span class="badge badge-warn">Kiến trúc mở — Giai đoạn sau</span>
+            <h2>3. Thiết bị Đo màu (Spyder Colorimeter) &amp; Phần mềm</h2>
+            <div class="inline-controls">
+              <span class="pill pill-info" id="spyderStatusPill">Đang quét thiết bị...</span>
+              <button class="btn-secondary" id="btnScanSpyder">Quét thiết bị</button>
+              <button class="btn-primary" id="btnSetupSpyder">Tải &amp; Cài + Tự mở</button>
+              <button class="btn-secondary" id="btnLaunchSpyder">Mở phần mềm</button>
+            </div>
+          </div>
+
+          <div class="test-item" style="margin-bottom:12px;">
+            <label>
+              <input type="checkbox" class="test-checkbox" id="chkDisplaySpyderAnalysis" value="display_spyder_analysis" />
+              <span><strong>Đo màu màn hình tự động (SpyderUtility → Spyder X2 MQA)</strong> — Gamut · Brightness &amp; Contrast · Color Accuracy (48)</span>
+            </label>
+            <span class="badge badge-pass">Chạy qua PLAY / PAUSE / STOP chung</span>
+          </div>
+
+          <div class="spyder-info-grid" id="spyderInfoPanel">
+            <div class="spyder-info-box">
+              <div class="spyder-info-label">Thiết bị USB phát hiện</div>
+              <div class="spyder-info-val" id="spyderDeviceText">Đang quét cổng USB...</div>
+              <div class="pf-detail" id="spyderDeviceId">--</div>
+            </div>
+            <div class="spyder-info-box">
+              <div class="spyder-info-label">Phần mềm Datacolor Spyder</div>
+              <div class="spyder-info-val" id="spyderSwText">Đang kiểm tra...</div>
+              <div class="pf-detail" id="spyderSwPath">Nguồn tải: https://goto.datacolor.com/downloads/win/sxu200</div>
+            </div>
+          </div>
+
+          <div class="console-box sw-console-box" id="consoleLogDisplay" style="margin-top:12px;"></div>
+        </div>
+
+        <div class="card">
+          <div class="section-row">
+            <h2>Bài đo Màn hình (RTINGS / Notebookcheck)</h2>
+            <span class="badge badge-info">Sẵn sàng mở rộng</span>
           </div>
           <p class="pf-detail" style="display:block;font-size:13px;margin-bottom:14px;">
-            Phân hệ đo đạc màn hình chuyên sâu chuẩn RTINGS / Notebookcheck (hỗ trợ Colorimeter SpyderX / X-Rite i1Display + Camera/Photodiode):
+            Phân hệ đo đạc màn hình chuyên sâu (hỗ trợ Datacolor SpyderX / SpyderX2 / X-Rite i1Display):
           </p>
           <div class="preset-grid">
             <div class="preset-card">
@@ -362,10 +471,28 @@
           <div class="card">
             <h2>Live Telemetry: Nhiệt độ (°C) &amp; Công suất (W)</h2>
             <div id="chartTempPower" class="chart-host"></div>
+            <div class="tp-live-footer">
+              <div class="tp-col-left">
+                <div class="tp-stat"><span class="tp-dot" style="background:#ef4444"></span><span>CPU</span><strong id="tpLiveCpuTemp">-- °C</strong></div>
+                <div class="tp-stat"><span class="tp-dot" style="background:#f59e0b"></span><span>GPU</span><strong id="tpLiveGpuTemp">-- °C</strong></div>
+              </div>
+              <div class="tp-col-center">
+                <span class="tp-time-label">Time</span>
+                <strong id="tpLiveTime">--</strong>
+              </div>
+              <div class="tp-col-right">
+                <div class="tp-stat"><span class="tp-dot" style="background:#3b82f6"></span><span>CPU</span><strong id="tpLiveCpuPower">-- W</strong></div>
+                <div class="tp-stat"><span class="tp-dot" style="background:#22c55e"></span><span>GPU</span><strong id="tpLiveGpuPower">-- W</strong></div>
+              </div>
+            </div>
           </div>
           <div class="card">
             <h2>Live Telemetry: Effective Clocks (MHz)</h2>
             <div id="chartClocks" class="chart-host"></div>
+            <div class="ck-live-footer">
+              <div class="tp-stat"><span class="tp-dot" style="background:#60a5fa"></span><span>CPU Eff</span><strong id="ckLiveCpuClock">-- MHz</strong></div>
+              <div class="tp-stat"><span class="tp-dot" style="background:#34d399"></span><span>GPU</span><strong id="ckLiveGpuClock">-- MHz</strong></div>
+            </div>
           </div>
         </div>
 
@@ -429,8 +556,8 @@
   </div>
 
   <script src="/static/js/vendor/uPlot.iife.min.js"></script>
-  <script src="/static/js/charts_uplot.js?v=29"></script>
-  <script src="/static/js/log_visualizer.js?v=29"></script>
-  <script src="/static/js/app.js?v=29"></script>
+  <script src="/static/js/charts_uplot.js?v=33"></script>
+  <script src="/static/js/log_visualizer.js?v=33"></script>
+  <script src="/static/js/app.js?v=33"></script>
 </body>
 </html>

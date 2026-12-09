@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 from benchlab import __version__
 from benchlab.core.hardware_probe import WindowsHardwareProbe, sanitize_slug
 from benchlab.core.orchestrator import BenchmarkOrchestrator
+from benchlab.core.paths import get_app_root, get_bundle_root
 from benchlab.core.system_tuner import (
     add_defender_exclusion,
     check_all_access,
@@ -41,8 +42,8 @@ from benchlab.core.tool_installer import install_tool
 from benchlab.mock.mock_hardware import MockHardwareProbe
 from benchlab.mock.mock_telemetry import MockTelemetryEngine
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-WEB_UI_DIR = Path(__file__).resolve().parent / "web_ui"
+PROJECT_ROOT = get_app_root()
+WEB_UI_DIR = get_bundle_root() / "benchlab" / "ui" / "web_ui"
 RUNS_ROOT = PROJECT_ROOT / "runs"
 
 
@@ -121,7 +122,11 @@ TEST_CATALOG: List[Dict[str, Any]] = [
     {"id": "davinci_resolve_4k", "suite_tier": "real_work", "category": "Creator & AI", "name": "DaVinci Resolve 4K 8-bit/ProRes Render", "mode": "API", "profile": "gpu_load"},
     {"id": "ffmpeg_4k_transcode", "suite_tier": "real_work", "category": "Creator & AI", "name": "FFmpeg 4K60 H.265/AV1 Transcode (CPU & NVENC/QSV)", "mode": "CLI", "profile": "cpu_load"},
     {"id": "llama_bench_local_ai", "suite_tier": "real_work", "category": "Creator & AI", "name": "llama-bench Local AI (Prompt pp512 / Gen tg128)", "mode": "CLI", "profile": "gpu_load"},
-    {"id": "adobe_puget_suite", "suite_tier": "real_work", "category": "Creator & AI", "name": "Adobe Suite (Photoshop / Premiere / AE - Phase 4B)", "mode": "JSX / CEP", "profile": "gpu_load"},
+    {"id": "puget_photoshop", "suite_tier": "real_work", "category": "Creator & AI (PugetBench)", "name": "PugetBench: Adobe Photoshop", "mode": "Hybrid GUI", "profile": "gpu_load"},
+    {"id": "puget_premiere", "suite_tier": "real_work", "category": "Creator & AI (PugetBench)", "name": "PugetBench: Adobe Premiere Pro", "mode": "Hybrid GUI", "profile": "gpu_load"},
+    {"id": "puget_after_effects", "suite_tier": "real_work", "category": "Creator & AI (PugetBench)", "name": "PugetBench: Adobe After Effects", "mode": "Hybrid GUI", "profile": "gpu_load"},
+    {"id": "puget_lightroom", "suite_tier": "real_work", "category": "Creator & AI (PugetBench)", "name": "PugetBench: Adobe Lightroom Classic", "mode": "Hybrid GUI", "profile": "gpu_load"},
+    {"id": "puget_davinci_resolve", "suite_tier": "real_work", "category": "Creator & AI (PugetBench)", "name": "PugetBench: DaVinci Resolve", "mode": "Hybrid GUI", "profile": "gpu_load"},
 
     # Cột 2: Game (PresentMon v2 + Gaming Settings Matrix)
     {"id": "game_cyberpunk_2077", "suite_tier": "real_game", "category": "AAA & Ray Tracing", "name": "Cyberpunk 2077 (Built-in Benchmark)", "mode": "PresentMon", "profile": "gpu_load"},
@@ -129,6 +134,9 @@ TEST_CATALOG: List[Dict[str, Any]] = [
     {"id": "game_sotr", "suite_tier": "real_game", "category": "AAA & Raster", "name": "Shadow of the Tomb Raider (Built-in)", "mode": "PresentMon", "profile": "gpu_load"},
     {"id": "game_f1_24", "suite_tier": "real_game", "category": "AAA & Upscale", "name": "F1 24 (Built-in Benchmark)", "mode": "PresentMon", "profile": "gpu_load"},
     {"id": "game_cs2", "suite_tier": "real_game", "category": "Esports", "name": "Counter-Strike 2 (Benchmark Map)", "mode": "PresentMon", "profile": "gpu_load"},
+
+    # --- TAB 3: DISPLAY & COLOR LAB ---
+    {"id": "display_spyder_analysis", "suite_tier": "display", "category": "Display & Color Lab", "name": "Đo màu màn hình Spyder X2 (Gamut · Brightness · Color Accuracy 48)", "mode": "Hybrid GUI", "profile": "idle"},
 ]
 
 PRESETS: Dict[str, Dict[str, Any]] = {
@@ -286,7 +294,7 @@ class AppRuntime:
         stale: List[WebSocket] = []
         for ws in list(self.ws_clients):
             try:
-                await ws.send_text(encoded)
+                await asyncio.wait_for(ws.send_text(encoded), timeout=1.5)
             except Exception:
                 stale.append(ws)
         for ws in stale:
@@ -405,7 +413,7 @@ class AppRuntime:
 
     async def telemetry_loop(self) -> None:
         while True:
-            sample = self.telemetry.next_sample()
+            sample = await asyncio.to_thread(self.telemetry.next_sample)
             await self.broadcast({"type": "telemetry", "data": sample.to_dict()})
             await asyncio.sleep(0.5)
 
@@ -798,15 +806,22 @@ def create_app(mock_mode: bool = True, remote_pin: Optional[str] = None) -> Fast
         def _restart_soon() -> None:
             time.sleep(0.4)
             if sys.platform == "win32":
-                spawn_code = (
-                    "import subprocess, time; time.sleep(1.2); "
-                    f"subprocess.Popen([{sys.executable!r}, {str(PROJECT_ROOT / 'main.py')!r}, '--remote'], "
-                    f"cwd={str(PROJECT_ROOT)!r}, creationflags=0x00000010)"
-                )
-                subprocess.Popen(
-                    [sys.executable, "-c", spawn_code],
-                    creationflags=0x00000008 | 0x00000200,
-                )
+                if getattr(sys, "frozen", False):
+                    subprocess.Popen(
+                        ["cmd", "/c", f'ping -n 3 127.0.0.1 >nul & start "" "{sys.executable}" --remote'],
+                        cwd=str(PROJECT_ROOT),
+                        creationflags=0x00000008 | 0x00000200,
+                    )
+                else:
+                    spawn_code = (
+                        "import subprocess, time; time.sleep(1.2); "
+                        f"subprocess.Popen([{sys.executable!r}, {str(PROJECT_ROOT / 'main.py')!r}, '--remote'], "
+                        f"cwd={str(PROJECT_ROOT)!r}, creationflags=0x00000010)"
+                    )
+                    subprocess.Popen(
+                        [sys.executable, "-c", spawn_code],
+                        creationflags=0x00000008 | 0x00000200,
+                    )
             else:
                 os.execv(sys.executable, [sys.executable, *sys.argv])
             os._exit(0)
@@ -992,6 +1007,11 @@ def create_app(mock_mode: bool = True, remote_pin: Optional[str] = None) -> Fast
         else:
             targets = [req.tool_id]
 
+        if not targets:
+            await runtime._emit_log("INFO", "Không có công cụ nào cần cài đặt tự động.")
+        else:
+            await runtime._emit_log("INFO", f"Bắt đầu cài đặt {len(targets)} công cụ (Always Latest): {', '.join(targets)}")
+
         results = []
         for tid in targets:
             res = await install_tool(tid, runtime.mock_mode, runtime._emit_log)
@@ -1001,10 +1021,45 @@ def create_app(mock_mode: bool = True, remote_pin: Optional[str] = None) -> Fast
             if runtime.mock_mode
             else await asyncio.to_thread(runtime.hardware.get_software_checks, refresh=True)
         )
+        if targets:
+            ok_cnt = sum(1 for r in results if r.get("ok"))
+            await runtime._emit_log("INFO", f"Hoàn tất tiến trình cài đặt: {ok_cnt}/{len(targets)} thành công.")
         return {
             "results": results,
             "software_checks": sw_after,
         }
+
+    @app.get("/api/display/spyder")
+    async def get_spyder_status() -> Dict[str, Any]:
+        from benchlab.core.display_color import scan_spyder_devices
+
+        return await asyncio.to_thread(scan_spyder_devices, runtime.mock_mode)
+
+    @app.post("/api/display/spyder/install")
+    async def api_install_spyder() -> Dict[str, Any]:
+        from benchlab.core.display_color import install_spyder_software
+
+        return await install_spyder_software(runtime.mock_mode, runtime._emit_log)
+
+    @app.post("/api/display/spyder/launch")
+    async def api_launch_spyder() -> Dict[str, Any]:
+        from benchlab.core.display_color import launch_spyder_software
+
+        return await launch_spyder_software(runtime.mock_mode, runtime._emit_log)
+
+    @app.post("/api/display/spyder/run-analysis")
+    async def api_run_spyder_analysis(body: Dict[str, Any] | None = None) -> Dict[str, Any]:
+        from benchlab.core.display_color import DEFAULT_SPYDER_LICENSE, run_spyder_display_analysis
+
+        existing = getattr(runtime, "_spyder_task", None)
+        if existing is not None and not existing.done():
+            return {"ok": False, "message": "Đo màu Spyder đang chạy."}
+
+        license_code = str((body or {}).get("license_code") or DEFAULT_SPYDER_LICENSE).strip()
+        runtime._spyder_task = asyncio.create_task(
+            run_spyder_display_analysis(runtime.mock_mode, runtime._emit_log, license_code=license_code)
+        )
+        return {"ok": True, "started": True, "message": "Đã bắt đầu chuỗi tự động đo màu Spyder X2."}
 
     @app.get("/api/runs/{machine_slug}/{run_name}/download")
     async def download_run_zip(machine_slug: str, run_name: str) -> StreamingResponse:

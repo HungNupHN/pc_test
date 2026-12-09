@@ -10,12 +10,14 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
+from benchlab.automation.dpi_scaler import find_window_by_title_or_process
+from benchlab.core.paths import get_app_root
 from benchlab.core.system_tuner import set_power_mode
 from benchlab.plugins.base_plugin import BenchmarkContext, IBenchmarkPlugin, SubtestResult
 from benchlab.telemetry.battery_sensors import read_battery_snapshot
 
 IS_WINDOWS = sys.platform == "win32"
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
+PROJECT_ROOT = get_app_root()
 TOOLS_DIR = PROJECT_ROOT / "tools"
 TIME_HMS_RE = re.compile(r"(\d{1,2}):(\d{2})(?::(\d{2}))?")
 
@@ -41,17 +43,19 @@ class BatteryMonPlugin(IBenchmarkPlugin):
     def _find_bmon_hwnd(self) -> Optional[int]:
         if not IS_WINDOWS:
             return None
+        hwnd = find_window_by_title_or_process(["BatteryMon"], ["BatteryMon.exe", "BatteryMon64.exe"])
+        if hwnd:
+            return hwnd
         try:
             import win32gui
 
             found: List[int] = []
 
-            def _cb(hwnd: int, _lp: int) -> bool:
-                if win32gui.IsWindowVisible(hwnd):
-                    title = win32gui.GetWindowText(hwnd) or ""
+            def _cb(h: int, _lp: int) -> bool:
+                if win32gui.IsWindowVisible(h):
+                    title = win32gui.GetWindowText(h) or ""
                     if "batterymon" in title.lower():
-                        found.append(hwnd)
-                        return False
+                        found.append(h)
                 return True
 
             win32gui.EnumWindows(_cb, 0)
@@ -84,36 +88,54 @@ class BatteryMonPlugin(IBenchmarkPlugin):
             pass
         return False
 
-    def _read_total_time_minutes(self, hwnd: Optional[int]) -> Optional[float]:
-        """Read 'Total time' (HH:MM or HH:MM:SS) from BatteryMon child controls."""
+    def _read_total_time(self, hwnd: Optional[int]) -> tuple[Optional[float], Optional[str]]:
+        """Read 'Total Time' (HH:MM:SS) from BatteryMon controls sorted by (top, left).
+        Returns (total_minutes, formatted_hms_vi).
+        """
         if not IS_WINDOWS or not hwnd:
-            return None
+            return None, None
         try:
             import win32gui
 
-            texts: List[str] = []
+            items: List[tuple[int, int, str]] = []
 
             def _cb(chwnd: int, _lp: int) -> bool:
                 t = (win32gui.GetWindowText(chwnd) or "").strip()
                 if t:
-                    texts.append(t)
+                    try:
+                        l, top, _, _ = win32gui.GetWindowRect(chwnd)
+                    except Exception:
+                        l, top = 0, 0
+                    items.append((top, l, t))
                 return True
 
             win32gui.EnumChildWindows(hwnd, _cb, 0)
-            for idx, txt in enumerate(texts):
-                low = txt.lower()
-                if "total time" in low or "estimated" in low:
-                    # Check same string or next few sibling controls for HH:MM(:SS)
-                    for candidate in texts[idx : idx + 4]:
-                        m = TIME_HMS_RE.search(candidate)
+            items.sort(key=lambda x: (x[0], x[1]))
+
+            for idx, (top, _l, txt) in enumerate(items):
+                if "total time" in txt.lower():
+                    # Check same row first, then next few items
+                    same_row = [t for y, _, t in items if abs(y - top) <= 12 and "total time" not in t.lower()]
+                    candidates = same_row + [t for _, _, t in items[idx + 1 : idx + 6]]
+                    for cand in candidates:
+                        m = TIME_HMS_RE.search(cand)
                         if m:
                             h = int(m.group(1))
                             mn = int(m.group(2))
                             s = int(m.group(3) or 0)
-                            return round(h * 60.0 + mn + s / 60.0, 1)
+                            mins = round(h * 60.0 + mn + s / 60.0, 2)
+                            return mins, f"{h} giờ {mn} phút {s} giây ({h:02d}:{mn:02d}:{s:02d})"
         except Exception:
             pass
-        return None
+        return None, None
+
+    @staticmethod
+    def _format_minutes_hms(total_minutes: float) -> str:
+        total_sec = max(0, int(round(total_minutes * 60.0)))
+        h = total_sec // 3600
+        mn = (total_sec % 3600) // 60
+        s = total_sec % 60
+        return f"{h} giờ {mn} phút {s} giây ({h:02d}:{mn:02d}:{s:02d})"
 
     async def pre_test_hook(self, ctx: BenchmarkContext) -> None:
         if not ctx.mock_mode and IS_WINDOWS:
@@ -168,20 +190,39 @@ class BatteryMonPlugin(IBenchmarkPlugin):
 
         proc = None
         if not ctx.mock_mode and IS_WINDOWS and exe_path is not None:
-            proc = subprocess.Popen([str(exe_path)], cwd=str(exe_path.parent))
-            await asyncio.sleep(2.5)
             hwnd = self._find_bmon_hwnd()
+            if not hwnd:
+                proc = subprocess.Popen([str(exe_path)], cwd=str(exe_path.parent))
+                for _ in range(30):
+                    await ctx.wait_if_paused_cb()
+                    if ctx.is_aborted_cb():
+                        raise asyncio.CancelledError()
+                    hwnd = self._find_bmon_hwnd()
+                    if hwnd:
+                        break
+                    await asyncio.sleep(0.5)
             if hwnd:
                 try:
+                    import win32con
                     import win32gui
 
+                    if win32gui.IsIconic(hwnd):
+                        win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+                    win32gui.ShowWindow(hwnd, win32con.SW_MAXIMIZE)
                     win32gui.SetForegroundWindow(hwnd)
+                    await asyncio.sleep(0.6)
                 except Exception:
                     pass
                 started = self._click_bmon_button(hwnd, "Start")
-                await ctx.log_cb("INFO", f"[BatteryMon] Đã bấm Start ({'OK' if started else 'Chờ kiểm tra'}) — Đợi {wait_minutes:.0f} phút...")
+                if not started:
+                    from benchlab.automation.layers.layer1_uia import click_control, find_control_by_names
+
+                    ctrl = await asyncio.to_thread(find_control_by_names, hwnd, ["Start"], True, 10, True)
+                    if ctrl is not None:
+                        started = await asyncio.to_thread(click_control, ctrl)
+                await ctx.log_cb("INFO", f"[BatteryMon] Đã phóng to toàn màn hình & bấm Start ({'OK' if started else 'Chờ kiểm tra'}) — Đợi {wait_minutes:.0f} phút...")
             else:
-                await ctx.log_cb("WARN", "[BatteryMon] Không tìm thấy cửa sổ BatteryMon để tự bấm Start.")
+                await ctx.log_cb("WARN", "[BatteryMon] Không tìm thấy cửa sổ BatteryMon sau 15s để phóng to & bấm Start.")
         else:
             ctx.set_mock_profile_cb("battery_drain")
             await ctx.log_cb("INFO", f"[BatteryMon] (Mock) Bắt đầu đo pin {wait_minutes:.0f} phút (giả lập 5s)...")
@@ -211,6 +252,7 @@ class BatteryMonPlugin(IBenchmarkPlugin):
 
         proof_path: Optional[str] = None
         total_time_min: Optional[float] = None
+        total_time_hms: Optional[str] = None
         if not ctx.mock_mode and IS_WINDOWS:
             hwnd = self._find_bmon_hwnd()
             if hwnd:
@@ -218,12 +260,14 @@ class BatteryMonPlugin(IBenchmarkPlugin):
                     import win32con
                     import win32gui
 
-                    win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+                    if win32gui.IsIconic(hwnd):
+                        win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+                    win32gui.ShowWindow(hwnd, win32con.SW_MAXIMIZE)
                     win32gui.SetForegroundWindow(hwnd)
                     await asyncio.sleep(0.5)
                 except Exception:
                     pass
-                total_time_min = self._read_total_time_minutes(hwnd)
+                total_time_min, total_time_hms = self._read_total_time(hwnd)
             # Capture screenshot of BatteryMon result (with Total time visible) before closing
             if not ctx.mock_mode:
                 try:
@@ -237,21 +281,50 @@ class BatteryMonPlugin(IBenchmarkPlugin):
                     await ctx.log_cb("INFO", "Đã lưu ảnh kết quả BatteryMon: raw_logs/proof_battery_mon.png")
                 except Exception as exc:
                     await ctx.log_cb("WARN", f"Không chụp được ảnh BatteryMon: {exc}")
+
+            # RapidOCR fallback if Win32 child control didn't yield Total Time
+            if total_time_min is None and proof_path:
+                try:
+                    from benchlab.automation.layers.layer3_extractor import ocr_image_texts
+
+                    ocr_lines = await asyncio.to_thread(ocr_image_texts, Path(proof_path))
+                    for idx, line in enumerate(ocr_lines):
+                        if "total time" in line.lower():
+                            for cand in ocr_lines[idx : idx + 4]:
+                                m = TIME_HMS_RE.search(cand)
+                                if m:
+                                    h, mn, s = int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)
+                                    total_time_min = round(h * 60.0 + mn + s / 60.0, 2)
+                                    total_time_hms = f"{h} giờ {mn} phút {s} giây ({h:02d}:{mn:02d}:{s:02d})"
+                                    break
+                            if total_time_min is not None:
+                                break
+                except Exception:
+                    pass
+
             if hwnd:
                 self._click_bmon_button(hwnd, "Stop")
                 await asyncio.sleep(0.3)
             if proc and proc.poll() is None:
                 proc.terminate()
         else:
-            total_time_min = 485.0  # ~8h05m realistic Energy Saver mock total time
+            total_time_min = 485.5  # ~8h05m30s realistic Energy Saver mock total time
+            total_time_hms = self._format_minutes_hms(total_time_min)
 
         if total_time_min is None:
             end_bat = read_battery_snapshot() if (IS_WINDOWS and not ctx.mock_mode) else None
             end_pct = float(end_bat.battery_pct) if end_bat else start_pct
             drop = max(1.0, start_pct - end_pct)
-            total_time_min = round((dur / 60.0) / drop * 100.0, 1)
+            total_time_min = round((dur / 60.0) / drop * 100.0, 2)
+            total_time_hms = self._format_minutes_hms(total_time_min)
 
-        await ctx.log_cb("INFO", f"[BatteryMon] Hoàn tất! Total time ước tính: {total_time_min:.1f} phút ({dur}s thực đo)")
+        if not total_time_hms:
+            total_time_hms = self._format_minutes_hms(total_time_min)
+
+        await ctx.log_cb(
+            "SUCCESS",
+            f"[BatteryMon] Hoàn tất! Total Time pin: {total_time_hms} ({total_time_min:.1f} phút | thực đo {dur}s)",
+        )
 
         return [
             SubtestResult(

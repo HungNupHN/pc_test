@@ -5,7 +5,9 @@ venv/
 dist/
 build/
 *.egg-info/
+*.spec
 .DS_Store
+desktop.ini
 
 # Lab runtime artifacts & heavy third-party binaries
 runs/

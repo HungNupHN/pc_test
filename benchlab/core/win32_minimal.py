@@ -39,6 +39,24 @@ def enable_per_monitor_dpi_v2() -> bool:
         return False
 
 
+def disable_console_quick_edit() -> bool:
+    """Disable Windows Console QuickEdit Mode so clicking the CMD window never freezes Python."""
+    if not IS_WINDOWS:
+        return False
+    try:
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.GetStdHandle(-10)  # STD_INPUT_HANDLE
+        if not handle or handle == -1:
+            return False
+        mode = ctypes.c_uint32()
+        if not kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            return False
+        new_mode = (mode.value & ~0x0040) | 0x0080  # clear ENABLE_QUICK_EDIT_MODE, keep ENABLE_EXTENDED_FLAGS
+        return bool(kernel32.SetConsoleMode(handle, new_mode))
+    except Exception:
+        return False
+
+
 def get_window_dpi(hwnd: int) -> int:
     """Return DPI of target window (96 = 100%, 144 = 150%, 192 = 200%)."""
     if not IS_WINDOWS or not hwnd:

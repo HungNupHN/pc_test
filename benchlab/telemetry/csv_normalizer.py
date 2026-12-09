@@ -10,7 +10,9 @@ from typing import Dict, List, Optional, Tuple
 
 import yaml
 
-MAPPING_PATH = Path(__file__).resolve().parents[1] / "config" / "sensor_mapping.yaml"
+from benchlab.core.paths import get_bundle_root
+
+MAPPING_PATH = get_bundle_root() / "benchlab" / "config" / "sensor_mapping.yaml"
 
 THROTTLE_KEYS = {
     "throttle_cpu_thermal",

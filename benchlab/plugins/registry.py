@@ -9,6 +9,14 @@ from typing import Dict, List, Type
 
 from benchlab.plugins.base_plugin import BenchmarkContext, IBenchmarkPlugin, SubtestResult
 from benchlab.plugins.battery.battery_mon import BatteryMonPlugin
+from benchlab.plugins.display.spyder_analysis import SpyderDisplayAnalysisPlugin
+from benchlab.plugins.productivity.pugetbench_gui import (
+    PugetAfterEffectsPlugin,
+    PugetDaVinciResolvePlugin,
+    PugetLightroomPlugin,
+    PugetPhotoshopPlugin,
+    PugetPremierePlugin,
+)
 from benchlab.plugins.synthetic_cpu.cinebench_r23 import CinebenchR23Plugin
 
 
@@ -71,6 +79,12 @@ class GenericStubPlugin(IBenchmarkPlugin):
 PLUGIN_CLASSES: Dict[str, Type[IBenchmarkPlugin]] = {
     "cbr23_single_multi": CinebenchR23Plugin,
     "battery_mon": BatteryMonPlugin,
+    "display_spyder_analysis": SpyderDisplayAnalysisPlugin,
+    "puget_photoshop": PugetPhotoshopPlugin,
+    "puget_premiere": PugetPremierePlugin,
+    "puget_after_effects": PugetAfterEffectsPlugin,
+    "puget_lightroom": PugetLightroomPlugin,
+    "puget_davinci_resolve": PugetDaVinciResolvePlugin,
 }
 
 

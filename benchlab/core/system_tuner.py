@@ -246,7 +246,10 @@ def relaunch_as_admin(project_root) -> Dict[str, Any]:
     if is_admin():
         return {"ok": True, "already_admin": True, "message": "BenchLab Pro đang chạy sẵn với quyền Administrator."}
     try:
-        params = f'"{project_root / "main.py"}" --remote --headless'
+        if getattr(sys, "frozen", False):
+            params = "--remote --headless"
+        else:
+            params = f'"{project_root / "main.py"}" --remote --headless'
         rc = ctypes.windll.shell32.ShellExecuteW(
             None, "runas", sys.executable, params, str(project_root), 1
         )

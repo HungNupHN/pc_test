@@ -142,7 +142,7 @@ class BenchmarkOrchestrator:
         # and temporarily close HWiNFO64 during battery-only tests.
         hwinfo_adapter = self._shared_hwinfo_adapter
         owns_hwinfo = False
-        battery_only = all(t in ("battery_everyday_20m", "battery_mon") for t in test_ids)
+        battery_only = all(t == "battery_everyday_20m" for t in test_ids)
         stopped_for_battery = False
         logging_started = False
 
@@ -246,6 +246,7 @@ class BenchmarkOrchestrator:
                     start_log_cb=_start_hwinfo_log,
                     stop_log_cb=_stop_hwinfo_log,
                     manual_confirm_cb=self._manual_confirm_cb,
+                    extra={"remaining_tests": test_ids[idx + 1 :]},
                 )
 
                 self_managed_log = bool(getattr(plugin, "manages_hwinfo_logging", False))

@@ -14,7 +14,7 @@ const VIEW_TITLES = {
 let chartCtrl = null;
 let logVizCtrl = null;
 let suitesData = { presets: {}, tests: [] };
-let activePreset = "syn_no_dgpu";
+let activePreset = "";
 let currentRunStatus = "IDLE";
 let ws = null;
 
@@ -112,41 +112,63 @@ const ICON_LINK_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="non
 
 const ICON_SPINNER_SVG = `<svg class="spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg>`;
 
-function renderSoftwareTable(swList) {
-  const readyCount = swList.filter((s) => s.status === "pass").length;
-  document.getElementById("swReadyCount").textContent = `${readyCount}/${swList.length}`;
-  document.getElementById("swSummaryPill").textContent = `Sẵn sàng: ${readyCount}/${swList.length} công cụ`;
-  document.getElementById("softwareTableBody").innerHTML = swList
+function _renderSwRows(items) {
+  return items
     .map((s) => {
       const isReady = s.status === "pass";
       const nameCls = isReady ? "sw-name-ready" : "sw-name-missing";
-      const verText = s.version ? s.version : (isReady ? "—" : "Missing");
+      const verText = s.version ? s.version : (isReady ? "Sẵn sàng" : (s.group === "game" ? "Chưa cài" : "Missing"));
       const pathHtml = s.path
-        ? `<code title="${s.path}">${s.path}</code>`
-        : `<span class="pf-detail">—</span>`;
+        ? `<div class="sw-path-line"><code title="${s.path}">${s.path}</code></div>`
+        : `<div class="sw-path-line"><span class="pf-detail">${s.method || "—"}</span></div>`;
 
       let actionHtml = `<span class="sw-icon-ok" title="Đã sẵn sàng">${ICON_CHECK_SVG}</span>`;
       if (!isReady) {
         const isExternal = s.id === "cinebench_2024" || s.id === "3dmark_demo";
-        if (s.can_auto_install !== false) {
+        if (s.can_auto_install) {
           const btnCls = isExternal ? "sw-btn-warn sw-btn-dl btn-install-tool" : "btn-primary sw-btn-dl btn-install-tool";
-          actionHtml = `<button class="${btnCls}" data-tool-id="${s.id}" data-external="${isExternal ? "1" : "0"}" title="${isExternal ? "Mở trang tải / Store" : "Tải và cài đặt tự động"}">${ICON_DOWNLOAD_SVG}</button>`;
+          actionHtml = `<button class="${btnCls}" data-tool-id="${s.id}" data-external="${isExternal ? "1" : "0"}" title="${isExternal ? "Mở trang tải / Store" : "Tải và cài đặt bản mới nhất"}">${ICON_DOWNLOAD_SVG}</button>`;
         } else if (s.manual_url) {
-          actionHtml = `<a class="sw-btn-warn sw-btn-dl" href="${s.manual_url}" target="_blank" title="Mở trang tải thủ công">${ICON_LINK_SVG}</a>`;
+          actionHtml = `<a class="sw-btn-warn sw-btn-dl" href="${s.manual_url}" target="_blank" title="Mở trang tải / Steam">${ICON_LINK_SVG}</a>`;
         } else {
           actionHtml = `<span class="pf-detail">—</span>`;
         }
       }
       return `
       <tr>
-        <td><span class="${nameCls}">${s.name}</span></td>
-        <td class="sw-ver">${s.tier}</td>
+        <td class="sw-cell-name">
+          <div class="${nameCls}">${s.name}</div>
+          ${pathHtml}
+        </td>
         <td class="sw-ver">${verText}</td>
-        <td class="col-path">${pathHtml}</td>
         <td class="sw-action-cell">${actionHtml}</td>
       </tr>`;
     })
     .join("");
+}
+
+function renderSoftwareTable(swList) {
+  const readyCount = swList.filter((s) => s.status === "pass").length;
+  document.getElementById("swReadyCount").textContent = `${readyCount}/${swList.length}`;
+  document.getElementById("swSummaryPill").textContent = `Sẵn sàng: ${readyCount}/${swList.length} công cụ`;
+
+  const groups = {
+    core: { bodyId: "swBodyCore", countId: "swCountCore", items: [] },
+    target: { bodyId: "swBodyTarget", countId: "swCountTarget", items: [] },
+    game: { bodyId: "swBodyGame", countId: "swCountGame", items: [] },
+  };
+  for (const s of swList) {
+    const g = groups[s.group] ? s.group : "core";
+    groups[g].items.push(s);
+  }
+
+  for (const g of Object.values(groups)) {
+    const ok = g.items.filter((x) => x.status === "pass").length;
+    const countEl = document.getElementById(g.countId);
+    if (countEl) countEl.textContent = `${ok}/${g.items.length}`;
+    const bodyEl = document.getElementById(g.bodyId);
+    if (bodyEl) bodyEl.innerHTML = _renderSwRows(g.items);
+  }
 
   document.querySelectorAll(".btn-install-tool").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -238,7 +260,7 @@ function renderSuites(data) {
     cb.addEventListener("change", updateSelectedCount);
   });
 
-  applyPreset(activePreset);
+  updateSelectedCount();
 }
 
 function applyPreset(presetId) {
@@ -250,7 +272,7 @@ function applyPreset(presetId) {
   });
   document.getElementById("inputLoops").value = preset.loops || 1;
   const setIds = new Set(preset.tests);
-  document.querySelectorAll(".test-checkbox").forEach((cb) => {
+  document.querySelectorAll("#view-perf .test-checkbox").forEach((cb) => {
     cb.checked = setIds.has(cb.value);
   });
   updateSelectedCount();
@@ -286,6 +308,25 @@ function updateTelemetryKPI(s) {
   document.querySelectorAll("#mockToolbar .btn-chip").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.profile === s.profile);
   });
+
+  const tpCpuT = document.getElementById("tpLiveCpuTemp");
+  const tpGpuT = document.getElementById("tpLiveGpuTemp");
+  const tpTime = document.getElementById("tpLiveTime");
+  const tpCpuW = document.getElementById("tpLiveCpuPower");
+  const tpGpuW = document.getElementById("tpLiveGpuPower");
+  if (tpCpuT) tpCpuT.textContent = `${Number(s.cpu_temp_c || 0).toFixed(1)} °C`;
+  if (tpGpuT) tpGpuT.textContent = s.gpu_temp_c > 0 ? `${Number(s.gpu_temp_c).toFixed(1)} °C` : "SLEEP";
+  if (tpCpuW) tpCpuW.textContent = `${Number(s.cpu_power_w || 0).toFixed(1)} W`;
+  if (tpGpuW) tpGpuW.textContent = `${Number(s.gpu_power_w || 0).toFixed(1)} W`;
+  if (tpTime) {
+    const tSec = Number(s.elapsed_sec || 0);
+    const ts = s.timestamp_ms ? new Date(s.timestamp_ms).toLocaleTimeString("vi-VN", { hour12: false }) : "";
+    tpTime.textContent = ts ? `${ts} (${Math.round(tSec)}s)` : `${Math.round(tSec)}s`;
+  }
+  const ckCpu = document.getElementById("ckLiveCpuClock");
+  const ckGpu = document.getElementById("ckLiveGpuClock");
+  if (ckCpu) ckCpu.textContent = `${Math.round(s.cpu_eff_clock_mhz || 0)} MHz`;
+  if (ckGpu) ckGpu.textContent = `${Math.round(s.gpu_clock_mhz || 0)} MHz`;
 
   if (chartCtrl) chartCtrl.pushSample(s);
 }
@@ -335,7 +376,7 @@ function updateRunState(st) {
 }
 
 function appendLog(entry) {
-  for (const id of ["consoleLog", "consoleLogDash"]) {
+  for (const id of ["consoleLog", "consoleLogDash", "consoleLogTools", "consoleLogDisplay"]) {
     const box = document.getElementById(id);
     if (!box) continue;
     const line = document.createElement("div");
@@ -431,7 +472,7 @@ function connectWebSocket() {
       updateRunState(msg.data);
     } else if (msg.type === "init") {
       updateRunState(msg.data.run_state);
-      for (const id of ["consoleLog", "consoleLogDash"]) {
+      for (const id of ["consoleLog", "consoleLogDash", "consoleLogTools", "consoleLogDisplay"]) {
         const el = document.getElementById(id);
         if (el) el.innerHTML = "";
       }
@@ -444,6 +485,53 @@ function connectWebSocket() {
     label.textContent = "WS: Reconnecting...";
     setTimeout(connectWebSocket, 1500);
   };
+}
+
+function renderSpyderStatus(data) {
+  const pill = document.getElementById("spyderStatusPill");
+  const devTxt = document.getElementById("spyderDeviceText");
+  const devId = document.getElementById("spyderDeviceId");
+  const swTxt = document.getElementById("spyderSwText");
+  const swPath = document.getElementById("spyderSwPath");
+  if (!pill || !devTxt) return;
+
+  if (data.connected && data.devices && data.devices.length) {
+    const d = data.devices[0];
+    pill.textContent = `Đã kết nối: ${d.model}`;
+    pill.className = "pill pill-running";
+    devTxt.textContent = `${d.model} (${d.friendly_name})`;
+    devTxt.style.color = "#86efac";
+    devId.textContent = `${d.instance_id} · Status: ${d.status}`;
+  } else {
+    pill.textContent = "Chưa phát hiện Spyder";
+    pill.className = "pill pill-neutral";
+    devTxt.textContent = "Chưa có thiết bị Datacolor Spyder nào cắm qua USB";
+    devTxt.style.color = "#fcd34d";
+    devId.textContent = "Hãy cắm thiết bị Spyder vào cổng USB rồi bấm Quét thiết bị.";
+  }
+
+  if (data.software_installed) {
+    swTxt.textContent = "Đã cài đặt sẵn sàng";
+    swTxt.style.color = "#86efac";
+    swPath.textContent = data.software_path || "";
+  } else {
+    swTxt.textContent = "Chưa cài đặt phần mềm Spyder";
+    swTxt.style.color = "#fcd34d";
+    swPath.textContent = `Sẽ tải từ: ${data.download_url || "https://goto.datacolor.com/downloads/win/sxu200"}`;
+  }
+}
+
+async function scanSpyder() {
+  const pill = document.getElementById("spyderStatusPill");
+  if (pill) pill.textContent = "Đang quét USB...";
+  try {
+    const data = await apiGet("/api/display/spyder");
+    renderSpyderStatus(data);
+    return data;
+  } catch (err) {
+    if (pill) pill.textContent = "Lỗi quét thiết bị";
+    return null;
+  }
 }
 
 async function bootstrap() {
@@ -488,7 +576,7 @@ async function bootstrap() {
   async function startAllSelected() {
     const selected = Array.from(document.querySelectorAll(".test-checkbox:checked")).map((c) => c.value);
     if (!selected.length) {
-      alert("Vui lòng chọn ít nhất 1 bài test ở Tab 2 (Performance Benchmark) trước khi bấm PLAY.");
+      alert("Vui lòng chọn ít nhất 1 bài test ở Tab 2 (Performance) hoặc Tab 3 (Đo màu) trước khi bấm PLAY.");
       switchView("perf");
       return;
     }
@@ -564,6 +652,58 @@ async function bootstrap() {
     }
   });
 
+  const btnClearToolsLog = document.getElementById("btnClearToolsLog");
+  if (btnClearToolsLog) {
+    btnClearToolsLog.addEventListener("click", () => {
+      const box = document.getElementById("consoleLogTools");
+      if (box) box.innerHTML = "";
+    });
+  }
+
+  const btnScanSpyder = document.getElementById("btnScanSpyder");
+  if (btnScanSpyder) {
+    btnScanSpyder.addEventListener("click", scanSpyder);
+  }
+  const btnSetupSpyder = document.getElementById("btnSetupSpyder");
+  if (btnSetupSpyder) {
+    btnSetupSpyder.addEventListener("click", async () => {
+      btnSetupSpyder.disabled = true;
+      btnSetupSpyder.textContent = "Đang tải & cài...";
+      try {
+        const res = await apiPost("/api/display/spyder/install", {});
+        if (res.state) renderSpyderStatus(res.state);
+        if (res.ok && !res.opened_external) {
+          btnSetupSpyder.textContent = "Đang mở Spyder...";
+          await apiPost("/api/display/spyder/launch", {});
+        }
+      } finally {
+        btnSetupSpyder.disabled = false;
+        btnSetupSpyder.textContent = "Tải & Cài + Tự mở";
+      }
+    });
+  }
+  const btnLaunchSpyder = document.getElementById("btnLaunchSpyder");
+  if (btnLaunchSpyder) {
+    btnLaunchSpyder.addEventListener("click", async () => {
+      btnLaunchSpyder.disabled = true;
+      try {
+        await apiPost("/api/display/spyder/launch", {});
+      } finally {
+        btnLaunchSpyder.disabled = false;
+      }
+    });
+  }
+
+  document.querySelectorAll(".sw-col-header").forEach((hdr) => {
+    hdr.addEventListener("click", () => {
+      if (window.innerWidth >= 1024) return;
+      const box = hdr.closest(".sw-col-box");
+      if (!box) return;
+      const collapsed = box.classList.toggle("is-collapsed");
+      hdr.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    });
+  });
+
   const refreshSys = async (force = false) => renderSystem(await apiGet(force ? "/api/system?refresh=1" : "/api/system"));
   document.getElementById("btnRecheckLab").addEventListener("click", async () => {
     const btn = document.getElementById("btnRecheckLab");
@@ -594,6 +734,7 @@ async function bootstrap() {
   renderSuites(suiteData);
   chartCtrl.loadHistory(histData.samples || []);
   updateRunState(histData.run_state);
+  scanSpyder();
 
   const btnManualConfirmDone = document.getElementById("btnManualConfirmDone");
   if (btnManualConfirmDone) {

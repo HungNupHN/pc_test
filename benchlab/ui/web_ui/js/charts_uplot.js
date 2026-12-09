@@ -2,6 +2,69 @@
  * BenchLab Pro Live Telemetry Charts powered by uPlot (with offline Canvas fallback).
  */
 
+function _fmtElapsed(sec) {
+  const s = Math.max(0, Math.round(Number(sec || 0)));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, "0")}`;
+}
+
+function makeLiveTooltipPlugin(seriesUnits) {
+  let tipEl = null;
+  return {
+    hooks: {
+      ready: [
+        (u) => {
+          tipEl = document.createElement("div");
+          tipEl.className = "live-uplot-tooltip";
+          u.over.appendChild(tipEl);
+          u.over.addEventListener("mouseleave", () => {
+            if (tipEl) tipEl.style.display = "none";
+          });
+        },
+      ],
+      setCursor: [
+        (u) => {
+          if (!tipEl) return;
+          const idx = u.cursor.idx;
+          const left = u.cursor.left;
+          const top = u.cursor.top;
+          if (idx == null || left == null || left < 0 || u.data[0][idx] == null) {
+            tipEl.style.display = "none";
+            return;
+          }
+          const rows = [];
+          for (let i = 1; i < u.series.length; i++) {
+            const s = u.series[i];
+            if (!s.show) continue;
+            const raw = u.data[i][idx];
+            const unit = seriesUnits[i - 1] || "";
+            let valStr = "--";
+            if (raw != null && !Number.isNaN(Number(raw))) {
+              const num = Number(raw);
+              valStr = unit === "MHz" ? `${Math.round(num).toLocaleString()} MHz` : `${num.toFixed(1)} ${unit}`;
+            }
+            const color = typeof s.stroke === "function" ? s.stroke(u, i) : s.stroke;
+            rows.push(
+              `<div class="lut-row"><span class="lut-pill" style="background:${color}"></span><span class="lut-lbl">${s.label}</span><strong class="lut-val">${valStr}</strong></div>`
+            );
+          }
+          tipEl.innerHTML = `<div class="lut-time">${_fmtElapsed(u.data[0][idx])}</div>${rows.join("")}`;
+          tipEl.style.display = "block";
+
+          const overW = u.over.clientWidth || 400;
+          const overH = u.over.clientHeight || 220;
+          const tipW = tipEl.offsetWidth || 160;
+          const tipH = tipEl.offsetHeight || 90;
+          const x = left + 14 + tipW > overW ? Math.max(4, left - tipW - 12) : left + 14;
+          const y = top + 14 + tipH > overH ? Math.max(4, top - tipH - 12) : Math.max(4, top + 10);
+          tipEl.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+        },
+      ],
+    },
+  };
+}
+
 class LiveChartController {
   constructor(tempPowerEl, clocksEl, maxPoints = 180) {
     this.tempPowerEl = tempPowerEl;
@@ -49,15 +112,44 @@ class LiveChartController {
       {
         width: tpWidth,
         height: 240,
-        cursor: { drag: { x: false, y: false } },
-        scales: { x: { time: false }, y: { auto: true, range: [0, 125] } },
-        axes: commonAxes,
+        legend: { show: false },
+        cursor: { drag: { x: false, y: false }, sync: { key: "live" } },
+        plugins: [makeLiveTooltipPlugin(["°C", "°C", "W", "W"])],
+        scales: {
+          x: { time: false },
+          temp: { auto: false, range: [0, 125] },
+          power: {
+            auto: true,
+            range: (_u, _min, max) => [0, Math.max(25, Math.ceil((max || 0) * 1.15))],
+          },
+        },
+        axes: [
+          {
+            stroke: "#94a0b8",
+            grid: { stroke: "rgba(42, 50, 66, 0.7)", width: 1 },
+            values: (_, ticks) => ticks.map((v) => `${Math.round(v)}s`),
+          },
+          {
+            scale: "temp",
+            side: 3,
+            stroke: "#fca5a5",
+            grid: { stroke: "rgba(42, 50, 66, 0.7)", width: 1 },
+            values: (_, ticks) => ticks.map((v) => `${Math.round(v)}°`),
+          },
+          {
+            scale: "power",
+            side: 1,
+            stroke: "#93c5fd",
+            grid: { show: false },
+            values: (_, ticks) => ticks.map((v) => `${Math.round(v)}W`),
+          },
+        ],
         series: [
           { label: "Time (s)" },
-          { label: "CPU °C", stroke: "#ef4444", width: 2, points: { show: false } },
-          { label: "GPU °C", stroke: "#f59e0b", width: 2, points: { show: false } },
-          { label: "CPU W", stroke: "#3b82f6", width: 2, points: { show: false } },
-          { label: "GPU W", stroke: "#22c55e", width: 2, points: { show: false } },
+          { label: "CPU °C", scale: "temp", stroke: "#ef4444", width: 2, points: { show: false } },
+          { label: "GPU °C", scale: "temp", stroke: "#f59e0b", width: 2, points: { show: false } },
+          { label: "CPU W", scale: "power", stroke: "#3b82f6", width: 2, points: { show: false } },
+          { label: "GPU W", scale: "power", stroke: "#22c55e", width: 2, points: { show: false } },
         ],
       },
       [[0], [0], [0], [0], [0]],
@@ -68,9 +160,28 @@ class LiveChartController {
       {
         width: ckWidth,
         height: 240,
-        cursor: { drag: { x: false, y: false } },
-        scales: { x: { time: false }, y: { auto: true, range: [0, 5500] } },
-        axes: commonAxes,
+        legend: { show: false },
+        cursor: { drag: { x: false, y: false }, sync: { key: "live" } },
+        plugins: [makeLiveTooltipPlugin(["MHz", "MHz"])],
+        scales: {
+          x: { time: false },
+          y: {
+            auto: true,
+            range: (_u, _min, max) => [0, Math.max(1000, Math.ceil((max || 0) * 1.1))],
+          },
+        },
+        axes: [
+          {
+            stroke: "#94a0b8",
+            grid: { stroke: "rgba(42, 50, 66, 0.7)", width: 1 },
+            values: (_, ticks) => ticks.map((v) => `${Math.round(v)}s`),
+          },
+          {
+            stroke: "#94a0b8",
+            grid: { stroke: "rgba(42, 50, 66, 0.7)", width: 1 },
+            values: (_, ticks) => ticks.map((v) => `${Math.round(v)}`),
+          },
+        ],
         series: [
           { label: "Time (s)" },
           { label: "CPU Eff MHz", stroke: "#60a5fa", width: 2, points: { show: false } },
