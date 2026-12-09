@@ -52,7 +52,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--remote",
         action="store_true",
-        help="Mở cổng LAN 0.0.0.0 để điều khiển từ trình duyệt máy Mac/LAN.",
+        help="Mở cổng LAN 0.0.0.0 để điều khiển từ trình duyệt máy Mac/LAN (mặc định bật trên Windows).",
+    )
+    parser.add_argument(
+        "--local-only",
+        action="store_true",
+        help="Chỉ bind 127.0.0.1 (tắt truy cập LAN).",
     )
     parser.add_argument(
         "--headless",
@@ -121,6 +126,42 @@ def _wait_for_port_free(host: str, port: int, timeout_sec: float = 6.0) -> None:
         time.sleep(0.25)
 
 
+def _ensure_firewall_rule(port: int) -> None:
+    """Ensure Windows Defender Firewall allows inbound LAN HTTP/WebSocket traffic on `port`."""
+    if sys.platform != "win32" or not is_admin():
+        return
+    import subprocess as _sp
+
+    rule_name = f"BenchLabPro_TCP_{port}"
+    try:
+        chk = _sp.run(
+            ["netsh", "advfirewall", "firewall", "show", "rule", f"name={rule_name}"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if rule_name not in (chk.stdout or ""):
+            _sp.run(
+                [
+                    "netsh",
+                    "advfirewall",
+                    "firewall",
+                    "add",
+                    "rule",
+                    f"name={rule_name}",
+                    "dir=in",
+                    "action=allow",
+                    "protocol=TCP",
+                    f"localport={port}",
+                    "profile=any",
+                ],
+                capture_output=True,
+                check=False,
+            )
+    except Exception:
+        pass
+
+
 def main() -> None:
     is_windows = sys.platform == "win32"
     if is_windows:
@@ -137,16 +178,22 @@ def main() -> None:
         if bat is None or bat.power_plugged:
             set_power_mode("best_performance", enable_energy_saver=False)
 
-    host = args.host or ("0.0.0.0" if args.remote else "127.0.0.1")
+    # Default to 0.0.0.0 on Windows so both Local & LAN devices can connect without extra flags
+    default_host = "0.0.0.0" if ((is_windows and not args.local_only) or args.remote) else "127.0.0.1"
+    host = args.host or default_host
     port = args.port
     local_url = f"http://127.0.0.1:{port}"
+    if is_windows and not mock_mode and host == "0.0.0.0":
+        _ensure_firewall_rule(port)
     _wait_for_port_free(host, port)
 
     print("=" * 68)
     print(f"  BenchLab Pro v{__version__}  |  Mode: {'MOCK SIMULATION' if mock_mode else 'WINDOWS NATIVE'}")
-    print(f"  Local UI : {local_url}  (Mở trực tiếp trong VS Code Simple Browser)")
+    if is_windows:
+        print(f"  Admin    : {'YES (Administrator)' if is_admin() else 'NO (Standard User)'}")
+    print(f"  Local UI : {local_url}  (Mở trực tiếp trên máy chạy)")
     if host == "0.0.0.0":
-        print(f"  LAN UI   : http://{_get_lan_ip()}:{port}")
+        print(f"  LAN UI   : http://{_get_lan_ip()}:{port}  (Mở từ máy khác trong LAN)")
     if args.pin:
         print("  Security : Remote PIN protection ENABLED")
     print("  Stop     : Ctrl+Shift+F12 / Pause (Windows) hoặc Emergency Stop trên UI")

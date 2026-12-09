@@ -24,6 +24,7 @@ def main() -> int:
         "--clean",
         "--onefile",
         "--console",
+        "--uac-admin",
         "--name",
         exe_name,
         "--add-data",
