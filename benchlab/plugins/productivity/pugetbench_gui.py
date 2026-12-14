@@ -17,6 +17,7 @@ from benchlab.automation.dpi_scaler import (
     find_window_by_title_or_process,
     get_window_dpi_scale,
     get_window_rect,
+    maximize_window,
 )
 from benchlab.automation.layers.layer1_uia import click_control, extract_all_texts, find_control_by_names
 from benchlab.automation.layers.layer2_vision import capture_region_bgr, click_screen_xy, match_template_multiscale
@@ -316,8 +317,9 @@ class PugetBenchAppPlugin(IBenchmarkPlugin):
     async def _ensure_puget_window(self, ctx: BenchmarkContext) -> Optional[int]:
         hwnd = await asyncio.to_thread(find_window_by_title_or_process, PUGET_WINDOW_TITLES, PUGET_PROC_NAMES)
         if hwnd:
-            await ctx.log_cb("INFO", f"[{self.display_name}] Tái sử dụng cửa sổ PugetBench đang mở (HWND={hwnd}).")
-            await asyncio.to_thread(bring_window_to_front, hwnd)
+            await ctx.log_cb("INFO", f"[{self.display_name}] Tái sử dụng cửa sổ PugetBench đang mở (HWND={hwnd}) -> phóng to toàn màn hình.")
+            await asyncio.to_thread(maximize_window, hwnd)
+            await asyncio.sleep(0.5)
             return hwnd
 
         exe = _find_pugetbench_exe()
@@ -338,7 +340,7 @@ class PugetBenchAppPlugin(IBenchmarkPlugin):
                 raise asyncio.CancelledError()
             hwnd = await asyncio.to_thread(find_window_by_title_or_process, PUGET_WINDOW_TITLES, PUGET_PROC_NAMES)
             if hwnd:
-                await asyncio.to_thread(bring_window_to_front, hwnd)
+                await asyncio.to_thread(maximize_window, hwnd)
                 await asyncio.sleep(2.5)
                 # Chờ giao diện Tauri render xong nút Start Test / Download
                 for _ in range(15):
@@ -347,6 +349,8 @@ class PugetBenchAppPlugin(IBenchmarkPlugin):
                     if await asyncio.to_thread(find_control_by_names, hwnd, DOWNLOAD_BUTTON_NAMES) is not None:
                         break
                     await asyncio.sleep(1.0)
+                await asyncio.to_thread(maximize_window, hwnd)
+                await asyncio.sleep(0.4)
                 return hwnd
             await asyncio.sleep(1.0)
         return None
@@ -668,7 +672,7 @@ class PugetBenchAppPlugin(IBenchmarkPlugin):
                 # Bước 6: Chỉ chụp proof khi GUI Visual được bật; luôn trích xuất điểm từ _puget.log / UIA
                 if ctx.visual_gui_mode:
                     target_hwnd = browser_hwnd or hwnd
-                    await asyncio.to_thread(bring_window_to_front, target_hwnd)
+                    await asyncio.to_thread(maximize_window, target_hwnd)
                     await asyncio.sleep(0.8)
                     proof_name = f"proof_pugetbench_{self.app_key}"
                     proof_path = await ctx.screenshot_cb(proof_name)

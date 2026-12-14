@@ -8,6 +8,7 @@ from typing import Iterable, Optional, Tuple
 
 IS_WINDOWS = sys.platform == "win32"
 
+SW_MAXIMIZE = 3
 SW_RESTORE = 9
 WM_CLOSE = 0x0010
 
@@ -94,6 +95,25 @@ def close_window_wm_close(hwnd: int) -> bool:
         return False
     try:
         return bool(ctypes.windll.user32.PostMessageW(ctypes.c_void_p(hwnd), WM_CLOSE, 0, 0))
+    except Exception:
+        return False
+
+
+def maximize_window(hwnd: int) -> bool:
+    """Maximize a window cleanly and bring it to foreground (with UIA Maximize button fallback)."""
+    if not IS_WINDOWS or not hwnd:
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        user32.ShowWindow(ctypes.c_void_p(hwnd), SW_MAXIMIZE)
+        bring_window_to_front(hwnd)
+        if not user32.IsZoomed(ctypes.c_void_p(hwnd)):
+            from benchlab.automation.layers.layer1_uia import click_control, find_control_by_names
+
+            btn = find_control_by_names(hwnd, ["Maximize"], exact=False, max_depth=8)
+            if btn is not None:
+                click_control(btn)
+        return True
     except Exception:
         return False
 

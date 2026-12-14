@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BenchLab Pro — Hardware, Display &amp; Battery Benchmark Suite</title>
   <link rel="stylesheet" href="/static/css/uPlot.min.css" />
-  <link rel="stylesheet" href="/static/css/styles.css?v=33" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=34" />
 </head>
 <body>
   <div class="app-shell">
@@ -78,6 +78,7 @@
           <div class="path-preview">Output: <code id="runPathPreview">runs/...</code></div>
         </div>
         <div class="topbar-status">
+          <span class="pill pill-neutral" id="updateStatusPill">v...</span>
           <span class="pill pill-neutral" id="runStatePill">IDLE</span>
           <span class="pill pill-info" id="profilePill">Profile: idle</span>
         </div>
@@ -121,6 +122,13 @@
             <button class="btn-secondary" id="btnOpenUac">Mở User Account Control (UAC)</button>
           </div>
           <div class="pf-detail" id="powerTimeoutSummary" style="display:block;margin-top:10px;">Đang kiểm tra thời gian tắt màn hình &amp; Sleep...</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-top:12px;padding-top:12px;border-top:1px solid rgba(148,163,184,0.18);">
+            <div class="pf-detail" id="updateSummaryText" style="display:block;">Đang kiểm tra phiên bản mới trên GitHub...</div>
+            <div class="inline-controls" style="margin:0;">
+              <button class="btn-secondary" id="btnCheckUpdate">Kiểm tra Update</button>
+              <button class="btn-success" id="btnApplyUpdate" style="display:none;">Tự tải &amp; Update</button>
+            </div>
+          </div>
         </div>
 
         <div class="card">
@@ -560,6 +568,6 @@
   <script src="/static/js/vendor/uPlot.iife.min.js"></script>
   <script src="/static/js/charts_uplot.js?v=33"></script>
   <script src="/static/js/log_visualizer.js?v=33"></script>
-  <script src="/static/js/app.js?v=33"></script>
+  <script src="/static/js/app.js?v=34"></script>
 </body>
 </html>

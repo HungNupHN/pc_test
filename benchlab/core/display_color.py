@@ -176,6 +176,53 @@ def _close_mqa_processes(include_utility: bool = True) -> None:
         pass
 
 
+def _get_spyder_license_path() -> Path:
+    """Return path to Datacolor local license file created upon Spyder X2 activation."""
+    local_app = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    return Path(local_app) / "Datacolor" / "Common" / "Licenses"
+
+
+def _is_spyder_activated() -> bool:
+    """Return True if Datacolor Spyder X2 has an active local license file."""
+    if not IS_WINDOWS:
+        return True
+    try:
+        base = _get_spyder_license_path()
+        for candidate in (base, base / "Licenses"):
+            if candidate.is_file() and candidate.stat().st_size > 0:
+                return True
+        return False
+    except Exception:
+        return False
+
+
+def _close_spyder_main_processes() -> None:
+    """Terminate main Spyder X2 onboarding window(s) while keeping SpyderUtility untouched."""
+    if not IS_WINDOWS:
+        return
+    try:
+        import psutil
+
+        targets = []
+        for p in psutil.process_iter(["name"]):
+            nm = (p.info.get("name") or "").lower()
+            if "spyder" in nm and "utility" not in nm and "mqa" not in nm:
+                targets.append(p)
+                try:
+                    p.terminate()
+                except Exception:
+                    pass
+        if targets:
+            _gone, alive = psutil.wait_procs(targets, timeout=2.0)
+            for p in alive:
+                try:
+                    p.kill()
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+
 def scan_spyder_devices(mock_mode: bool = False) -> Dict[str, Any]:
     """Scan connected USB Datacolor Spyder devices and installed Spyder software."""
     if mock_mode or not IS_WINDOWS:
@@ -434,6 +481,94 @@ def _send_key(vk: int) -> None:
     ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
     time.sleep(0.03)
     ctypes.windll.user32.keybd_event(vk, 0, 2, 0)
+
+
+def _send_text_unicode(text: str) -> None:
+    """Type Unicode characters using Win32 SendInput (KEYEVENTF_UNICODE) so Qt/Win32 inputs fire change events."""
+    if not IS_WINDOWS or not text:
+        return
+    from ctypes import wintypes
+
+    INPUT_KEYBOARD = 1
+    KEYEVENTF_KEYUP = 0x0002
+    KEYEVENTF_UNICODE = 0x0004
+
+    class KEYBDINPUT(ctypes.Structure):
+        _fields_ = [
+            ("wVk", wintypes.WORD),
+            ("wScan", wintypes.WORD),
+            ("dwFlags", wintypes.DWORD),
+            ("time", wintypes.DWORD),
+            ("dwExtraInfo", ctypes.c_size_t),
+        ]
+
+    class _INPUTUNION(ctypes.Union):
+        _fields_ = [("ki", KEYBDINPUT), ("padding", ctypes.c_ubyte * 28)]
+
+    class INPUT(ctypes.Structure):
+        _fields_ = [("type", wintypes.DWORD), ("union", _INPUTUNION)]
+
+    user32 = ctypes.windll.user32
+    for ch in text:
+        code = ord(ch)
+        down = INPUT(type=INPUT_KEYBOARD)
+        down.union.ki = KEYBDINPUT(wVk=0, wScan=code, dwFlags=KEYEVENTF_UNICODE, time=0, dwExtraInfo=0)
+        up = INPUT(type=INPUT_KEYBOARD)
+        up.union.ki = KEYBDINPUT(wVk=0, wScan=code, dwFlags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, time=0, dwExtraInfo=0)
+        arr = (INPUT * 2)(down, up)
+        user32.SendInput(2, arr, ctypes.sizeof(INPUT))
+        time.sleep(0.025)
+
+
+def _enter_activation_code(hwnd: int, license_code: str) -> bool:
+    """Focus the Spyder activation EditControl, clear existing text, and enter `license_code`."""
+    from benchlab.automation.dpi_scaler import bring_window_to_front, get_window_rect
+    from benchlab.automation.layers.layer1_uia import click_control, get_window_control
+    from benchlab.automation.layers.layer2_vision import click_screen_xy
+
+    bring_window_to_front(hwnd)
+    time.sleep(0.15)
+    root = get_window_control(hwnd)
+    edit_ctrl = None
+    if root is not None:
+        def _walk_edit(c, d: int):
+            nonlocal edit_ctrl
+            if d > 14 or edit_ctrl is not None:
+                return
+            try:
+                if getattr(c, "ControlTypeName", "") == "EditControl":
+                    r = c.BoundingRectangle
+                    if r and r.width() > 30 and r.height() > 10:
+                        edit_ctrl = c
+                        return
+                for ch in c.GetChildren():
+                    _walk_edit(ch, d + 1)
+            except Exception:
+                return
+
+        _walk_edit(root, 0)
+
+    if edit_ctrl is not None:
+        click_control(edit_ctrl)
+    else:
+        rect = get_window_rect(hwnd)
+        if rect is None:
+            return False
+        cx = int((rect[0] + rect[2]) * 0.48)
+        cy = int(rect[1] + (rect[3] - rect[1]) * 0.29)
+        click_screen_xy(cx, cy)
+
+    time.sleep(0.15)
+    # Select all (Ctrl+A) and clear via Backspace before typing so Next button enables properly
+    ctypes.windll.user32.keybd_event(0x11, 0, 0, 0)
+    _send_key(0x41)
+    ctypes.windll.user32.keybd_event(0x11, 0, 2, 0)
+    time.sleep(0.05)
+    _send_key(0x08)
+    time.sleep(0.08)
+    _send_text_unicode(license_code)
+    time.sleep(0.25)
+    return True
 
 
 def _read_spyder_texts(hwnd: int, bring_front: bool = True) -> List[str]:
@@ -1023,6 +1158,118 @@ async def _capture_mqa_results_screenshots(
     return saved
 
 
+async def _ensure_spyder_activated(
+    log: Callable[[str, str], Coroutine[Any, Any, None]],
+    check_controls: Callable[[], Coroutine[Any, Any, None]],
+    license_code: str,
+) -> bool:
+    """If Spyder X2 is not activated yet, visibly launch Spyder X2.exe to activate license & dismiss prompts."""
+    if _is_spyder_activated():
+        await log("INFO", "[Spyder Auto] Đã phát hiện bản quyền Spyder X2 hợp lệ — bỏ qua bước nhập key.")
+        return True
+
+    spyder_exe = find_spyder_executable()
+    if spyder_exe is None:
+        await log("WARN", "[Spyder Auto] Chưa có license và không tìm thấy Spyder X2.exe để tự kích hoạt.")
+        return False
+
+    await log(
+        "INFO",
+        f"[Spyder Auto] Chưa kích hoạt Spyder X2 — đang mở {spyder_exe.name} để điền license code & hoàn tất onboard...",
+    )
+    await asyncio.to_thread(_close_spyder_main_processes)
+    await asyncio.sleep(0.4)
+    subprocess.Popen([str(spyder_exe)], cwd=str(spyder_exe.parent))
+
+    from benchlab.automation.dpi_scaler import bring_window_to_front
+
+    t_start = time.monotonic()
+    entered_code = False
+    last_step_ts = 0.0
+    while (time.monotonic() - t_start) < 90.0:
+        await check_controls()
+        wins = await asyncio.to_thread(_list_spyder_windows)
+        main_wins = [w for w in wins if "mqa" not in w[2].lower()]
+        if not main_wins:
+            await asyncio.sleep(0.6)
+            continue
+
+        hwnd, title, _pname, _area = main_wins[0]
+        await asyncio.to_thread(bring_window_to_front, hwnd)
+        texts = await asyncio.to_thread(_read_spyder_texts, hwnd, True)
+        joined = " | ".join(texts).lower()
+        now = time.monotonic()
+
+        if "already running in another window" in joined or "do not launch a second copy" in joined:
+            await asyncio.to_thread(_click_spyder_target, hwnd, ["OK"], True)
+            await asyncio.sleep(0.6)
+            continue
+
+        if "automatically check for software updates" in joined:
+            await log("INFO", "[Spyder Auto] Hỏi tự động check update Spyder -> bấm No...")
+            await asyncio.to_thread(_click_spyder_target, hwnd, ["No"], True)
+            last_step_ts = now
+            await asyncio.sleep(0.8)
+            continue
+
+        if "share calibration data" in joined or "error messages" in joined or "share" in joined and "anonymous" in joined:
+            await log("INFO", "[Spyder Auto] Hỏi chia sẻ dữ liệu calibration -> bấm No...")
+            await asyncio.to_thread(_click_spyder_target, hwnd, ["No"], True)
+            last_step_ts = now
+            await asyncio.sleep(0.8)
+            continue
+
+        if "activation successful" in joined or "thank you for activating" in joined:
+            await log("SUCCESS", "[Spyder Auto] Kích hoạt Spyder X2 thành công -> bấm Finish...")
+            await asyncio.to_thread(_click_spyder_target, hwnd, ["Finish"], True)
+            last_step_ts = now
+            await asyncio.sleep(1.0)
+            continue
+
+        if ("serial number" in joined or "license code" in joined) and "forgot my license code" in joined:
+            if not entered_code or (now - last_step_ts) > 2.5:
+                await log("INFO", f"[Spyder Auto] Đang điền key {license_code} -> bấm Next...")
+                await asyncio.to_thread(_enter_activation_code, hwnd, license_code)
+                entered_code = True
+                last_step_ts = now
+                await asyncio.sleep(0.35)
+                await asyncio.to_thread(_click_spyder_target, hwnd, ["Next"], True)
+            await asyncio.sleep(0.8)
+            continue
+
+        if "plugged into your usb port" in joined or (
+            "datacolor spyder x2 activation" in title.lower()
+            and "next" in joined
+            and "serial number" not in joined
+            and "activation successful" not in joined
+        ):
+            await log("INFO", "[Spyder Auto] Màn hình chào Activation -> bấm Next...")
+            await asyncio.to_thread(_click_spyder_target, hwnd, ["Next"], True)
+            last_step_ts = now
+            await asyncio.sleep(0.8)
+            continue
+
+        is_main_screen = any(
+            k in joined
+            for k in (
+                "before you get started",
+                "which would you like to do",
+                "please select workflow",
+                "calibrate my display",
+                "continue",
+            )
+        )
+        if _is_spyder_activated() and (is_main_screen or (last_step_ts > 0 and (now - last_step_ts) > 3.5)):
+            await log("SUCCESS", "[Spyder Auto] Spyder X2 đã active xong -> đóng wizard chính để bật MQA...")
+            break
+
+        await asyncio.sleep(0.8)
+
+    await asyncio.to_thread(_close_spyder_main_processes)
+    await asyncio.sleep(0.6)
+    return _is_spyder_activated()
+
+
 async def run_spyder_display_analysis(
     mock_mode: bool,
     log_cb: Callable[[str, str], Coroutine[Any, Any, None]],
@@ -1032,8 +1279,8 @@ async def run_spyder_display_analysis(
     run_dir: Optional[Path] = None,
     screenshot_cb: Optional[Callable[[str], Coroutine[Any, Any, Optional[str]]]] = None,
 ) -> Dict[str, Any]:
-    """Launch SpyderUtility.exe -> Spyder X2 MQA.exe -> Gamut, Brightness & Contrast, Color Accuracy (48) -> Save & capture 3 tabs."""
-    _ = license_code  # Kept for API backward compatibility
+    """Ensure Spyder X2 is activated, then launch SpyderUtility.exe -> Spyder X2 MQA.exe visibly -> capture 3 tabs."""
+    effective_license = (license_code or DEFAULT_SPYDER_LICENSE).strip() or DEFAULT_SPYDER_LICENSE
     spyder_log_path = PROJECT_ROOT / "runs" / "spyder_auto.log"
 
     async def _log(level: str, message: str) -> None:
@@ -1053,7 +1300,7 @@ async def run_spyder_display_analysis(
             raise asyncio.CancelledError()
 
     if mock_mode or not IS_WINDOWS:
-        await _log("INFO", "[Spyder Auto] (Mock) Mở SpyderUtility.exe -> Spyder X2 MQA.exe (Gamut + Brightness + Color Accuracy 48)...")
+        await _log("INFO", "[Spyder Auto] (Mock) Kiểm tra Activation -> Mở SpyderUtility.exe -> Spyder X2 MQA.exe...")
         for _ in range(4):
             await _check_controls()
             await asyncio.sleep(0.25)
@@ -1067,6 +1314,11 @@ async def run_spyder_display_analysis(
         return {"ok": False, "message": "Không tìm thấy Spyder X2 MQA.exe"}
 
     try:
+        from benchlab.automation.dpi_scaler import bring_window_to_front
+
+        # 0. Kiểm tra & tự kích hoạt Spyder X2 nếu chưa có license key (tránh MQA báo đòi key)
+        await _ensure_spyder_activated(_log, _check_controls, effective_license)
+
         await _log("INFO", "[Spyder Auto] Bắt đầu luồng SpyderUtility.exe -> Spyder X2 MQA.exe...")
 
         # 1. Đảm bảo SpyderUtility.exe đang chạy nền để nhận cảm biến & profile chính xác
@@ -1083,7 +1335,7 @@ async def run_spyder_display_analysis(
         else:
             await _log("WARN", "[Spyder Auto] Không tìm thấy SpyderUtility.exe, thử mở trực tiếp Spyder X2 MQA.exe...")
 
-        # 2. Tìm hoặc khởi chạy Spyder X2 MQA.exe
+        # 2. Tìm hoặc khởi chạy Spyder X2 MQA.exe và ép hiển thị lên foreground
         wins = await asyncio.to_thread(_list_spyder_windows)
         mqa_win = next((w for w in wins if "mqa" in w[2].lower() or "display analysis" in w[1].lower()), None)
         mqa_hwnd: Optional[int] = mqa_win[0] if mqa_win else None
@@ -1094,6 +1346,28 @@ async def run_spyder_display_analysis(
             for _ in range(35):
                 await _check_controls()
                 wins = await asyncio.to_thread(_list_spyder_windows)
+                # Nếu MQA bật popup Activation / License giữa chừng, xử lý luôn
+                for wh, wtitle, wpname, _wa in wins:
+                    if "activation" in wtitle.lower() or "spyder" in wpname.lower():
+                        await asyncio.to_thread(bring_window_to_front, wh)
+                        wtxt = " | ".join(await asyncio.to_thread(_read_spyder_texts, wh, True)).lower()
+                        if ("serial number" in wtxt or "license code" in wtxt) and "forgot my license code" in wtxt:
+                            await _log("INFO", f"[Spyder Auto] MQA yêu cầu license -> nhập {effective_license}...")
+                            await asyncio.to_thread(_enter_activation_code, wh, effective_license)
+                            await asyncio.to_thread(_click_spyder_target, wh, ["Next"], True)
+                            await asyncio.sleep(0.8)
+                        elif "plugged into your usb port" in wtxt:
+                            await asyncio.to_thread(_click_spyder_target, wh, ["Next"], True)
+                            await asyncio.sleep(0.6)
+                        elif "activation successful" in wtxt or "thank you for activating" in wtxt:
+                            await asyncio.to_thread(_click_spyder_target, wh, ["Finish"], True)
+                            await asyncio.sleep(0.8)
+                        elif "automatically check for software updates" in wtxt or "share calibration data" in wtxt:
+                            await asyncio.to_thread(_click_spyder_target, wh, ["No"], True)
+                            await asyncio.sleep(0.6)
+                        elif "do not launch a second copy" in wtxt:
+                            await asyncio.to_thread(_click_spyder_target, wh, ["OK"], True)
+                            await asyncio.sleep(0.5)
                 mqa_win = next((w for w in wins if "mqa" in w[2].lower() or "display analysis" in w[1].lower()), None)
                 if mqa_win is not None:
                     mqa_hwnd = mqa_win[0]
@@ -1104,7 +1378,8 @@ async def run_spyder_display_analysis(
             await _log("ERROR", "[Spyder Auto] Hết thời gian chờ cửa sổ Spyder X2 MQA.exe bật lên.")
             return {"ok": False, "message": "Không mở được Spyder X2 MQA.exe"}
 
-        await _log("SUCCESS", f"[Spyder Auto] Đã mở {mqa_exe.name} (HWND={mqa_hwnd}).")
+        await asyncio.to_thread(bring_window_to_front, mqa_hwnd)
+        await _log("SUCCESS", f"[Spyder Auto] Đã mở & đưa {mqa_exe.name} lên màn hình chính (HWND={mqa_hwnd}).")
 
         # 3. Trong Display Analysis -> Tick Gamut, Brightness and Contrast, Color Accuracy -> Begin Tests
         await asyncio.sleep(1.0)

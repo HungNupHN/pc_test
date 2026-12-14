@@ -16,6 +16,7 @@ let logVizCtrl = null;
 let suitesData = { presets: {}, tests: [] };
 let activePreset = "";
 let currentRunStatus = "IDLE";
+let latestUpdateInfo = null;
 let ws = null;
 
 async function apiGet(path) {
@@ -545,6 +546,91 @@ async function scanSpyder() {
   }
 }
 
+function renderUpdateStatus(info) {
+  latestUpdateInfo = info;
+  const pill = document.getElementById("updateStatusPill");
+  const txtEl = document.getElementById("updateSummaryText");
+  const btnApply = document.getElementById("btnApplyUpdate");
+  if (!info) return;
+
+  const cur = info.current_version || "?";
+  const lat = info.latest_version || cur;
+  if (!info.ok) {
+    if (pill) {
+      pill.textContent = `v${cur}`;
+      pill.className = "pill pill-neutral";
+    }
+    if (txtEl) {
+      txtEl.textContent = `Phiên bản hiện tại: v${cur} · ${info.error || "Không kiểm tra được bản mới."}`;
+      txtEl.style.color = "#94a3b8";
+    }
+    if (btnApply) btnApply.style.display = "none";
+    return;
+  }
+
+  if (info.update_available) {
+    const sizeMb = info.asset_size ? ` (${(info.asset_size / (1024 * 1024)).toFixed(1)} MB)` : "";
+    if (pill) {
+      pill.textContent = `Có bản mới v${lat}`;
+      pill.className = "pill pill-warn";
+      pill.style.cursor = "pointer";
+    }
+    if (txtEl) {
+      txtEl.innerHTML = `Hiện tại: <code>v${cur}</code> → Có phiên bản mới: <code>v${lat}</code>${sizeMb}`;
+      txtEl.style.color = "#fcd34d";
+    }
+    if (btnApply) {
+      btnApply.style.display = "inline-flex";
+      btnApply.textContent = `Tự tải & Update v${lat}`;
+    }
+  } else {
+    if (pill) {
+      pill.textContent = `v${cur} (Mới nhất)`;
+      pill.className = "pill pill-success";
+      pill.style.cursor = "default";
+    }
+    if (txtEl) {
+      txtEl.innerHTML = `Phiên bản hiện tại: <code>v${cur}</code> (Đã là bản mới nhất trên GitHub).`;
+      txtEl.style.color = "#86efac";
+    }
+    if (btnApply) btnApply.style.display = "none";
+  }
+}
+
+async function checkForAppUpdates(silent = false) {
+  const txtEl = document.getElementById("updateSummaryText");
+  if (!silent && txtEl) {
+    txtEl.textContent = "Đang kiểm tra phiên bản mới trên GitHub...";
+    txtEl.style.color = "#94a3b8";
+  }
+  try {
+    const info = await apiGet("/api/system/update-check");
+    renderUpdateStatus(info);
+    return info;
+  } catch (err) {
+    if (!silent && txtEl) txtEl.textContent = `Lỗi kiểm tra update: ${err.message}`;
+    return null;
+  }
+}
+
+async function waitAndReloadAfterUpdate(prevVersion) {
+  const txtEl = document.getElementById("updateSummaryText");
+  for (let i = 0; i < 45; i++) {
+    await new Promise((r) => setTimeout(r, 1400));
+    try {
+      const h = await apiGet("/api/health");
+      if (h && h.status === "ok" && (i >= 2 || h.version !== prevVersion)) {
+        if (txtEl) txtEl.textContent = `Đã cập nhật sang v${h.version}! Đang tải lại giao diện...`;
+        location.reload();
+        return;
+      }
+    } catch (_e) {
+      // Server đang swap EXE và khởi động lại
+    }
+  }
+  if (txtEl) txtEl.textContent = "Bản mới đang khởi động lại — hãy F5 trình duyệt nếu cần.";
+}
+
 async function bootstrap() {
   chartCtrl = new window.LiveChartController(
     document.getElementById("chartTempPower"),
@@ -750,6 +836,69 @@ async function bootstrap() {
     });
   }
 
+  const btnCheckUpdate = document.getElementById("btnCheckUpdate");
+  if (btnCheckUpdate) {
+    btnCheckUpdate.addEventListener("click", async () => {
+      btnCheckUpdate.disabled = true;
+      btnCheckUpdate.textContent = "Đang kiểm tra...";
+      try {
+        await checkForAppUpdates(false);
+      } finally {
+        btnCheckUpdate.disabled = false;
+        btnCheckUpdate.textContent = "Kiểm tra Update";
+      }
+    });
+  }
+
+  const btnApplyUpdate = document.getElementById("btnApplyUpdate");
+  if (btnApplyUpdate) {
+    btnApplyUpdate.addEventListener("click", async () => {
+      const info = latestUpdateInfo || {};
+      const targetVer = info.latest_version || "mới";
+      if (!confirm(`Tự tải và cập nhật BenchLab Pro lên v${targetVer} ngay bây giờ? App sẽ tự khởi động lại.`)) return;
+      btnApplyUpdate.disabled = true;
+      btnApplyUpdate.textContent = "Đang tải & Update...";
+      const txtEl = document.getElementById("updateSummaryText");
+      if (txtEl) {
+        txtEl.textContent = `Đang tải bản cập nhật v${targetVer}... vui lòng không tắt cửa sổ.`;
+        txtEl.style.color = "#fcd34d";
+      }
+      try {
+        const res = await apiPost("/api/system/update-apply", {
+          download_url: info.download_url || null,
+          asset_name: info.asset_name || null,
+          latest_version: info.latest_version || null,
+        });
+        if (!res.ok) {
+          alert(res.message || "Không thể tự động update");
+          btnApplyUpdate.disabled = false;
+          btnApplyUpdate.textContent = `Tự tải & Update v${targetVer}`;
+          return;
+        }
+        if (res.updating) {
+          if (txtEl) txtEl.textContent = res.message || "Đang thay thế EXE & khởi động lại...";
+          waitAndReloadAfterUpdate(info.current_version || "");
+        } else {
+          if (txtEl) txtEl.textContent = res.message || "Hoàn tất.";
+          btnApplyUpdate.disabled = false;
+        }
+      } catch (err) {
+        alert(`Lỗi update: ${err.message}`);
+        btnApplyUpdate.disabled = false;
+        btnApplyUpdate.textContent = `Tự tải & Update v${targetVer}`;
+      }
+    });
+  }
+
+  const updatePill = document.getElementById("updateStatusPill");
+  if (updatePill) {
+    updatePill.addEventListener("click", () => {
+      if (latestUpdateInfo && latestUpdateInfo.update_available) {
+        switchView("dashboard");
+      }
+    });
+  }
+
   const [sysData, suiteData, histData] = await Promise.all([
     apiGet("/api/system"),
     apiGet("/api/suites"),
@@ -760,6 +909,7 @@ async function bootstrap() {
   chartCtrl.loadHistory(histData.samples || []);
   updateRunState(histData.run_state);
   scanSpyder();
+  checkForAppUpdates(true);
 
   const btnManualConfirmDone = document.getElementById("btnManualConfirmDone");
   if (btnManualConfirmDone) {

@@ -41,6 +41,12 @@ from benchlab.core.system_tuner import (
     set_power_mode,
 )
 from benchlab.core.tool_installer import install_tool
+from benchlab.core.updater import (
+    apply_source_git_update,
+    check_for_updates,
+    download_and_prepare_update,
+    spawn_frozen_self_update,
+)
 from benchlab.mock.mock_hardware import MockHardwareProbe
 from benchlab.mock.mock_telemetry import MockTelemetryEngine
 
@@ -70,6 +76,13 @@ class InstallSoftwareRequest(BaseModel):
 class PowerModeRequest(BaseModel):
     mode: str  # best_performance | balanced | best_power_efficiency
     enable_energy_saver: bool = False
+
+
+class ApplyUpdateRequest(BaseModel):
+    download_url: Optional[str] = None
+    asset_name: Optional[str] = None
+    latest_version: Optional[str] = None
+    force: bool = False
 
 
 class GamingSettings(BaseModel):
@@ -798,6 +811,102 @@ def create_app(mock_mode: bool = True, remote_pin: Optional[str] = None) -> Fast
         res = add_defender_exclusion(PROJECT_ROOT)
         await runtime._emit_log("INFO" if res.get("ok") else "WARN", res.get("message", ""))
         return res
+
+    @app.get("/api/system/update-check")
+    async def api_update_check(mock_latest: Optional[str] = None) -> Dict[str, Any]:
+        return await asyncio.to_thread(check_for_updates, __version__, 10.0, mock_latest)
+
+    @app.post("/api/system/update-apply")
+    async def api_update_apply(req: ApplyUpdateRequest = ApplyUpdateRequest()) -> Dict[str, Any]:
+        download_url = req.download_url
+        asset_name = req.asset_name
+        latest_version = (req.latest_version or "").strip().lstrip("vV")
+
+        if not download_url or not asset_name or not latest_version:
+            chk = await asyncio.to_thread(check_for_updates, __version__)
+            if not chk.get("ok"):
+                return {"ok": False, "message": chk.get("error") or "Không kiểm tra được phiên bản mới."}
+            if not chk.get("update_available") and not req.force:
+                return {"ok": True, "up_to_date": True, "message": f"Đang chạy phiên bản mới nhất v{__version__}."}
+            download_url = chk.get("download_url")
+            asset_name = chk.get("asset_name")
+            latest_version = chk.get("latest_version") or __version__
+
+        if runtime.mock_mode:
+            await runtime._emit_log("INFO", f"[Updater] (Mock) Tự tải & update lên v{latest_version}...")
+            return {"ok": True, "mock": True, "latest_version": latest_version, "message": f"[Mock] Đã cập nhật thử lên v{latest_version}."}
+
+        if getattr(sys, "frozen", False):
+            if not download_url or not asset_name:
+                return {"ok": False, "message": f"Release v{latest_version} chưa có file .exe đính kèm."}
+            await runtime._emit_log("INFO", f"[Updater] Đang tải {asset_name} (v{latest_version})...")
+            try:
+                staged_exe = await asyncio.to_thread(download_and_prepare_update, download_url, asset_name)
+            except Exception as exc:
+                await runtime._emit_log("ERROR", f"[Updater] Lỗi tải bản cập nhật: {exc}")
+                return {"ok": False, "message": f"Lỗi tải bản cập nhật: {exc}"}
+
+            await runtime._emit_log("SUCCESS", f"[Updater] Đã tải {staged_exe.name} — đang thay thế EXE & khởi động lại v{latest_version}...")
+            await runtime.emergency_stop()
+            for adp in (runtime.hwinfo_adapter, runtime.lhm_adapter):
+                if adp:
+                    try:
+                        adp.stop_session()
+                    except Exception:
+                        pass
+
+            def _swap_and_exit() -> None:
+                time.sleep(0.35)
+                spawn_frozen_self_update(staged_exe, asset_name, latest_version)
+                os._exit(0)
+
+            threading.Thread(target=_swap_and_exit, daemon=True).start()
+            return {
+                "ok": True,
+                "updating": True,
+                "mode": "frozen_exe",
+                "latest_version": latest_version,
+                "message": f"Đã tải xong v{latest_version}. Đang đổi EXE và tự mở lại...",
+            }
+
+        # Source repo mode: git pull + restart main.py
+        await runtime._emit_log("INFO", f"[Updater] Đang chạy từ source — git pull origin main (target v{latest_version})...")
+        try:
+            pull_msg = await asyncio.to_thread(apply_source_git_update)
+        except Exception as exc:
+            await runtime._emit_log("ERROR", f"[Updater] {exc}")
+            return {"ok": False, "message": str(exc)}
+
+        await runtime._emit_log("SUCCESS", f"[Updater] Git updated: {pull_msg}. Đang khởi động lại...")
+        await runtime.emergency_stop()
+        for adp in (runtime.hwinfo_adapter, runtime.lhm_adapter):
+            if adp:
+                try:
+                    adp.stop_session()
+                except Exception:
+                    pass
+
+        def _restart_src() -> None:
+            time.sleep(0.35)
+            if sys.platform == "win32":
+                spawn_code = (
+                    "import subprocess, time; time.sleep(1.2); "
+                    f"subprocess.Popen([{sys.executable!r}, {str(PROJECT_ROOT / 'main.py')!r}, '--remote'], "
+                    f"cwd={str(PROJECT_ROOT)!r}, creationflags=0x00000010)"
+                )
+                subprocess.Popen([sys.executable, "-c", spawn_code], creationflags=0x00000008 | 0x00000200)
+            else:
+                os.execv(sys.executable, [sys.executable, *sys.argv])
+            os._exit(0)
+
+        threading.Thread(target=_restart_src, daemon=True).start()
+        return {
+            "ok": True,
+            "updating": True,
+            "mode": "source_git",
+            "latest_version": latest_version,
+            "message": f"Đã cập nhật code ({pull_msg}). Đang khởi động lại server...",
+        }
 
     @app.post("/api/system/shutdown")
     async def system_shutdown() -> Dict[str, Any]:
