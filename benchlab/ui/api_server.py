@@ -29,6 +29,7 @@ from benchlab.core.hardware_probe import WindowsHardwareProbe, sanitize_slug
 from benchlab.core.offline_deployer import (
     OfflineDeployManager,
     check_installed_clients,
+    list_remote_directory,
     load_offline_config,
     save_offline_config,
     scan_module as scan_offline_module,
@@ -50,8 +51,10 @@ from benchlab.core.system_tuner import (
 from benchlab.core.tool_installer import install_tool
 from benchlab.core.updater import (
     apply_source_git_update,
+    build_windows_restart_script,
     check_for_updates,
     download_and_prepare_update,
+    spawn_detached_batch,
     spawn_frozen_self_update,
 )
 from benchlab.mock.mock_hardware import MockHardwareProbe
@@ -99,6 +102,8 @@ class OfflineConfigRequest(BaseModel):
     riot_dest: Optional[str] = None
     delta_source: Optional[str] = None
     delta_dest: Optional[str] = None
+    copy_source: Optional[str] = None
+    copy_dest: Optional[str] = None
     app_source: Optional[str] = None
 
 
@@ -858,7 +863,11 @@ def create_app(mock_mode: bool = True, remote_pin: Optional[str] = None) -> Fast
             cfg.get("delta_dest"),
             runtime.mock_mode,
         )
-        return {"config": cfg, "clients": clients, "status": offline_mgr.get_status()}
+        return {"config": cfg, "clients": clients, "status": offline_mgr.get_status(), "scans": offline_mgr.get_last_scans()}
+
+    @app.get("/api/offline/browse")
+    async def api_offline_browse(path: str = "") -> Dict[str, Any]:
+        return await asyncio.to_thread(list_remote_directory, path, runtime.mock_mode)
 
     @app.post("/api/offline/config")
     async def api_offline_save_config(req: OfflineConfigRequest) -> Dict[str, Any]:
@@ -878,6 +887,7 @@ def create_app(mock_mode: bool = True, remote_pin: Optional[str] = None) -> Fast
             "steam": ("steam_source", "steam_dest"),
             "riot": ("riot_source", "riot_dest"),
             "delta": ("delta_source", "delta_dest"),
+            "copy": ("copy_source", "copy_dest"),
             "apps": ("app_source", None),
         }
         if req.module not in key_map:
@@ -889,6 +899,7 @@ def create_app(mock_mode: bool = True, remote_pin: Optional[str] = None) -> Fast
         save_offline_config(updates)
         try:
             items = await asyncio.to_thread(scan_offline_module, req.module, req.source_dir, runtime.mock_mode)
+            offline_mgr.set_last_scan(req.module, items)
             return {"ok": True, "module": req.module, "items": items}
         except Exception as exc:
             err = str(exc).strip() or type(exc).__name__
@@ -1033,21 +1044,14 @@ def create_app(mock_mode: bool = True, remote_pin: Optional[str] = None) -> Fast
                     import tempfile
 
                     bat_path = Path(tempfile.gettempdir()) / f"benchlab_restart_{os.getpid()}.bat"
-                    bat_text = "\r\n".join([
-                        "@echo off",
-                        "ping -n 3 127.0.0.1 >nul",
-                        f'start "" "{sys.executable}" --remote',
-                        '(goto) 2>nul & del "%~f0"',
-                        "",
-                    ])
-                    bat_path.write_text(bat_text, encoding="utf-8")
-                    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
-                    subprocess.Popen(
-                        ["cmd", "/c", str(bat_path)],
-                        cwd=str(PROJECT_ROOT),
-                        creationflags=creationflags,
-                        close_fds=True,
+                    bat_text = build_windows_restart_script(
+                        pid=os.getpid(),
+                        exe_path=Path(sys.executable).resolve(),
+                        relaunch_args=["--remote"],
+                        ppid=os.getppid(),
                     )
+                    bat_path.write_text(bat_text, encoding="utf-8")
+                    spawn_detached_batch(bat_path, cwd=PROJECT_ROOT)
                 else:
                     spawn_code = (
                         "import subprocess, time; time.sleep(1.2); "

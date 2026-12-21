@@ -125,13 +125,21 @@
             <button class="btn-secondary" id="btnOpenUac">Mở User Account Control (UAC)</button>
           </div>
           <div class="pf-detail" id="powerTimeoutSummary" style="display:block;margin-top:10px;">Đang kiểm tra thời gian tắt màn hình &amp; Sleep...</div>
-          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-top:12px;padding-top:12px;border-top:1px solid rgba(148,163,184,0.18);">
+        </div>
+
+        <div class="card" id="updateCard">
+          <div class="section-row">
+            <h2>Cập nhật Phiên bản (GitHub Auto Update)</h2>
+            <span class="pill pill-neutral" id="updateCardPill">v...</span>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-top:8px;">
             <div class="pf-detail" id="updateSummaryText" style="display:block;">Đang kiểm tra phiên bản mới trên GitHub...</div>
             <div class="inline-controls" style="margin:0;">
               <button class="btn-secondary" id="btnCheckUpdate">Kiểm tra Update</button>
               <button class="btn-success" id="btnApplyUpdate" style="display:none;">Tự tải &amp; Update</button>
             </div>
           </div>
+          <pre id="updateNotesBox" style="display:none;margin:10px 0 0 0;padding:10px;border-radius:8px;background:rgba(15,23,42,0.7);border:1px solid var(--border);color:#cbd5e1;font-size:12px;white-space:pre-wrap;max-height:110px;overflow:auto;"></pre>
         </div>
 
         <div class="card">
@@ -140,7 +148,7 @@
         </div>
       </section>
 
-      <!-- VIEW 2: OFFLINE INSTALLER (PORTED FROM game_copy) -->
+      <!-- VIEW 2: OFFLINE INSTALLER (2 TABS: GAMES & COPY/APPS + REMOTE FOLDER BROWSER) -->
       <section class="view" id="view-offline">
         <div class="card">
           <div class="section-row">
@@ -155,51 +163,152 @@
         </div>
 
         <div class="card">
-          <div class="subtab-bar" id="offlineSubtabs" style="margin-bottom:14px;">
-            <button class="subtab-btn active" data-offmod="steam">1. Steam Games</button>
-            <button class="subtab-btn" data-offmod="riot">2. Riot Games (LoL / VAL)</button>
-            <button class="subtab-btn" data-offmod="delta">3. Delta Force</button>
-            <button class="subtab-btn" data-offmod="apps">4. Silent Apps (.exe / .msi)</button>
+          <div class="subtab-bar" id="offlineMainTabs" style="margin-bottom:14px;">
+            <button class="subtab-btn active" data-offtab="games">1. Chuyển Game Offline (Steam · Riot · Delta Force)</button>
+            <button class="subtab-btn" data-offtab="copy">2. Copy Thư mục &amp; Silent Apps (.exe / .msi)</button>
           </div>
 
-          <div class="alias-bar" style="padding:0;background:transparent;border:none;margin-bottom:12px;">
-            <div class="field-group">
-              <label for="offSourceInput">Thư mục nguồn (Source)</label>
-              <input id="offSourceInput" type="text" placeholder="VD: D:/test/Steam" />
+          <!-- PANE 1: ALL GAME DEPLOYERS TOGETHER -->
+          <div id="offPaneGames">
+            <div class="off-mod-block" data-mod="steam" style="border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:12px;">
+              <div class="section-row" style="margin-bottom:8px;">
+                <h3 style="margin:0;font-size:14px;">Steam Games</h3>
+                <div class="inline-controls" style="margin:0;">
+                  <button class="btn-primary btn-off-scan" data-mod="steam">Lưu &amp; Quét</button>
+                  <button class="btn-success btn-off-deploy" data-mod="steam">Deploy Steam</button>
+                </div>
+              </div>
+              <div class="alias-bar" style="padding:0;background:transparent;border:none;margin-bottom:8px;">
+                <div class="field-group">
+                  <label>Nguồn (Steam Library)</label>
+                  <div style="display:flex;gap:6px;">
+                    <input id="offSrc_steam" type="text" placeholder="D:/test/Steam" style="flex:1;" />
+                    <button class="btn-secondary btn-browse" data-target="offSrc_steam" type="button">Duyệt...</button>
+                  </div>
+                </div>
+                <div class="field-group">
+                  <label>Đích (Steam Folder)</label>
+                  <div style="display:flex;gap:6px;">
+                    <input id="offDst_steam" type="text" placeholder="C:/Program Files (x86)/Steam" style="flex:1;" />
+                    <button class="btn-secondary btn-browse" data-target="offDst_steam" type="button">Duyệt...</button>
+                  </div>
+                </div>
+              </div>
+              <div id="offTableWrap_steam" class="off-table-wrap"></div>
             </div>
-            <div class="field-group" id="offDestGroup">
-              <label for="offDestInput">Thư mục đích (Destination)</label>
-              <input id="offDestInput" type="text" placeholder="VD: C:/Program Files (x86)/Steam" />
+
+            <div class="off-mod-block" data-mod="riot" style="border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:12px;">
+              <div class="section-row" style="margin-bottom:8px;">
+                <h3 style="margin:0;font-size:14px;">Riot Games (LoL / VALORANT — tự patch YAML)</h3>
+                <div class="inline-controls" style="margin:0;">
+                  <button class="btn-primary btn-off-scan" data-mod="riot">Lưu &amp; Quét</button>
+                  <button class="btn-success btn-off-deploy" data-mod="riot">Deploy Riot</button>
+                </div>
+              </div>
+              <div class="alias-bar" style="padding:0;background:transparent;border:none;margin-bottom:8px;">
+                <div class="field-group">
+                  <label>Nguồn (Riot Games)</label>
+                  <div style="display:flex;gap:6px;">
+                    <input id="offSrc_riot" type="text" placeholder="D:/test/Riot Games" style="flex:1;" />
+                    <button class="btn-secondary btn-browse" data-target="offSrc_riot" type="button">Duyệt...</button>
+                  </div>
+                </div>
+                <div class="field-group">
+                  <label>Đích (Riot Folder)</label>
+                  <div style="display:flex;gap:6px;">
+                    <input id="offDst_riot" type="text" placeholder="C:/Riot Games" style="flex:1;" />
+                    <button class="btn-secondary btn-browse" data-target="offDst_riot" type="button">Duyệt...</button>
+                  </div>
+                </div>
+              </div>
+              <div id="offTableWrap_riot" class="off-table-wrap"></div>
             </div>
-            <button class="btn-primary" id="btnOfflineScan">Lưu &amp; Quét</button>
+
+            <div class="off-mod-block" data-mod="delta" style="border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:12px;">
+              <div class="section-row" style="margin-bottom:8px;">
+                <h3 style="margin:0;font-size:14px;">Delta Force (Garena)</h3>
+                <div class="inline-controls" style="margin:0;">
+                  <button class="btn-primary btn-off-scan" data-mod="delta">Lưu &amp; Quét</button>
+                  <button class="btn-success btn-off-deploy" data-mod="delta">Deploy Delta Force</button>
+                </div>
+              </div>
+              <div class="alias-bar" style="padding:0;background:transparent;border:none;margin-bottom:8px;">
+                <div class="field-group">
+                  <label>Nguồn (Delta Force)</label>
+                  <div style="display:flex;gap:6px;">
+                    <input id="offSrc_delta" type="text" placeholder="D:/test/Delta Force" style="flex:1;" />
+                    <button class="btn-secondary btn-browse" data-target="offSrc_delta" type="button">Duyệt...</button>
+                  </div>
+                </div>
+                <div class="field-group">
+                  <label>Đích (Delta Force Folder)</label>
+                  <div style="display:flex;gap:6px;">
+                    <input id="offDst_delta" type="text" placeholder="C:/Delta Force" style="flex:1;" />
+                    <button class="btn-secondary btn-browse" data-target="offDst_delta" type="button">Duyệt...</button>
+                  </div>
+                </div>
+              </div>
+              <div id="offTableWrap_delta" class="off-table-wrap"></div>
+            </div>
           </div>
 
-          <div style="overflow-x:auto;border:1px solid var(--border);border-radius:8px;margin-bottom:12px;">
-            <table style="width:100%;border-collapse:collapse;font-size:13px;">
-              <thead>
-                <tr style="background:rgba(148,163,184,0.08);text-align:left;">
-                  <th style="padding:8px 10px;width:36px;"><input type="checkbox" id="offSelectAll" /></th>
-                  <th style="padding:8px 10px;">Tên</th>
-                  <th style="padding:8px 10px;width:110px;">Loại</th>
-                  <th style="padding:8px 10px;width:110px;">Dung lượng</th>
-                  <th style="padding:8px 10px;">Chi tiết / Lệnh cài</th>
-                </tr>
-              </thead>
-              <tbody id="offItemsBody">
-                <tr><td colspan="5" style="padding:14px;color:#94a3b8;text-align:center;">Nhập thư mục nguồn và bấm "Lưu &amp; Quét".</td></tr>
-              </tbody>
-            </table>
+          <!-- PANE 2: COPY FOLDER + SILENT APPS -->
+          <div id="offPaneCopy" style="display:none;">
+            <div class="off-mod-block" data-mod="copy" style="border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:12px;">
+              <div class="section-row" style="margin-bottom:8px;">
+                <h3 style="margin:0;font-size:14px;">Copy File / Thư mục bất kỳ (giữa các ổ trên máy test)</h3>
+                <div class="inline-controls" style="margin:0;">
+                  <button class="btn-primary btn-off-scan" data-mod="copy">Lưu &amp; Quét</button>
+                  <button class="btn-success btn-off-deploy" data-mod="copy">Bắt đầu Copy</button>
+                </div>
+              </div>
+              <div class="alias-bar" style="padding:0;background:transparent;border:none;margin-bottom:8px;">
+                <div class="field-group">
+                  <label>Thư mục nguồn</label>
+                  <div style="display:flex;gap:6px;">
+                    <input id="offSrc_copy" type="text" placeholder="VD: D:/Data" style="flex:1;" />
+                    <button class="btn-secondary btn-browse" data-target="offSrc_copy" type="button">Duyệt...</button>
+                  </div>
+                </div>
+                <div class="field-group">
+                  <label>Thư mục đích</label>
+                  <div style="display:flex;gap:6px;">
+                    <input id="offDst_copy" type="text" placeholder="VD: C:/Data" style="flex:1;" />
+                    <button class="btn-secondary btn-browse" data-target="offDst_copy" type="button">Duyệt...</button>
+                  </div>
+                </div>
+              </div>
+              <div id="offTableWrap_copy" class="off-table-wrap"></div>
+            </div>
+
+            <div class="off-mod-block" data-mod="apps" style="border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:12px;">
+              <div class="section-row" style="margin-bottom:8px;">
+                <h3 style="margin:0;font-size:14px;">Silent App Installer (.exe / .msi)</h3>
+                <div class="inline-controls" style="margin:0;">
+                  <button class="btn-primary btn-off-scan" data-mod="apps">Lưu &amp; Quét</button>
+                  <button class="btn-success btn-off-deploy" data-mod="apps">Cài Silent đã chọn</button>
+                </div>
+              </div>
+              <div class="alias-bar" style="padding:0;background:transparent;border:none;margin-bottom:8px;">
+                <div class="field-group">
+                  <label>Thư mục chứa bộ cài (.exe / .msi)</label>
+                  <div style="display:flex;gap:6px;">
+                    <input id="offSrc_apps" type="text" placeholder="VD: D:/Installers" style="flex:1;" />
+                    <button class="btn-secondary btn-browse" data-target="offSrc_apps" type="button">Duyệt...</button>
+                  </div>
+                </div>
+              </div>
+              <div id="offTableWrap_apps" class="off-table-wrap"></div>
+            </div>
           </div>
 
-          <div class="inline-controls" style="justify-content:space-between;flex-wrap:wrap;gap:10px;">
-            <div class="inline-controls" style="margin:0;">
-              <button class="btn-success" id="btnOfflineStart">Deploy / Cài mục đã chọn</button>
-              <button class="btn-danger" id="btnOfflineCancel">Dừng / Hủy</button>
-            </div>
+          <!-- GLOBAL PROGRESS & CANCEL -->
+          <div class="inline-controls" style="justify-content:space-between;flex-wrap:wrap;gap:10px;margin-top:6px;">
+            <button class="btn-danger" id="btnOfflineCancel">Dừng / Hủy tiến trình đang chạy</button>
             <span class="pill pill-neutral" id="offStatusPill">IDLE</span>
           </div>
 
-          <div style="margin-top:12px;">
+          <div style="margin-top:10px;">
             <div style="display:flex;justify-content:space-between;font-size:12px;color:#94a3b8;margin-bottom:4px;">
               <span id="offProgressText">Sẵn sàng.</span>
               <span id="offProgressStats">0% · 0.0 MB/s · ETA --:--</span>
@@ -644,9 +753,29 @@
     </div>
   </div>
 
+  <!-- Remote Folder Browser Modal (browse drives/folders on test PC from controller) -->
+  <div id="offlineBrowserModal" style="position:fixed;inset:0;z-index:9998;background:rgba(2,6,23,0.78);display:none;align-items:center;justify-content:center;">
+    <div style="background:#0f172a;border:1px solid #38bdf8;border-radius:12px;padding:18px 20px;max-width:640px;width:92%;max-height:82vh;display:flex;flex-direction:column;gap:10px;box-shadow:0 20px 50px rgba(0,0,0,0.6);">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h3 style="margin:0;color:#38bdf8;font-size:15px;">Chọn thư mục trên máy chạy test</h3>
+        <button class="btn-secondary" id="btnBrowserClose" style="padding:4px 10px;">Đóng</button>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <button class="btn-secondary" id="btnBrowserDrives" style="padding:5px 10px;">Ổ đĩa</button>
+        <button class="btn-secondary" id="btnBrowserUp" style="padding:5px 10px;">⬆ Lên</button>
+        <input id="browserPathInput" type="text" readonly style="flex:1;padding:6px 10px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#f8fafc;font-size:12px;" />
+      </div>
+      <div id="browserList" style="overflow-y:auto;border:1px solid #334155;border-radius:8px;min-height:220px;max-height:42vh;background:#0b1120;"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button class="btn-secondary" id="btnBrowserCancel">Hủy</button>
+        <button class="btn-success" id="btnBrowserSelect">✓ Chọn thư mục này</button>
+      </div>
+    </div>
+  </div>
+
   <script src="/static/js/vendor/uPlot.iife.min.js"></script>
   <script src="/static/js/charts_uplot.js?v=33"></script>
   <script src="/static/js/log_visualizer.js?v=33"></script>
-  <script src="/static/js/app.js?v=35"></script>
+  <script src="/static/js/app.js?v=36"></script>
 </body>
 </html>

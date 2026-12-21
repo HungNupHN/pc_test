@@ -557,21 +557,22 @@ async function scanSpyder() {
 function renderUpdateStatus(info) {
   latestUpdateInfo = info;
   const pill = document.getElementById("updateStatusPill");
+  const cardPill = document.getElementById("updateCardPill");
   const txtEl = document.getElementById("updateSummaryText");
+  const notesEl = document.getElementById("updateNotesBox");
   const btnApply = document.getElementById("btnApplyUpdate");
   if (!info) return;
 
   const cur = info.current_version || "?";
   const lat = info.latest_version || cur;
   if (!info.ok) {
-    if (pill) {
-      pill.textContent = `v${cur}`;
-      pill.className = "pill pill-neutral";
-    }
+    if (pill) { pill.textContent = `v${cur}`; pill.className = "pill pill-neutral"; }
+    if (cardPill) { cardPill.textContent = `v${cur}`; cardPill.className = "pill pill-neutral"; }
     if (txtEl) {
       txtEl.textContent = `Phiên bản hiện tại: v${cur} · ${info.error || "Không kiểm tra được bản mới."}`;
       txtEl.style.color = "#94a3b8";
     }
+    if (notesEl) notesEl.style.display = "none";
     if (btnApply) btnApply.style.display = "none";
     return;
   }
@@ -579,13 +580,18 @@ function renderUpdateStatus(info) {
   if (info.update_available) {
     const sizeMb = info.asset_size ? ` (${(info.asset_size / (1024 * 1024)).toFixed(1)} MB)` : "";
     if (pill) {
-      pill.textContent = `Có bản mới v${lat}`;
+      pill.textContent = `Có bản mới v${lat} — Bấm Update`;
       pill.className = "pill pill-warn";
       pill.style.cursor = "pointer";
     }
+    if (cardPill) { cardPill.textContent = `v${cur} → v${lat}`; cardPill.className = "pill pill-warn"; }
     if (txtEl) {
       txtEl.innerHTML = `Hiện tại: <code>v${cur}</code> → Có phiên bản mới: <code>v${lat}</code>${sizeMb}`;
       txtEl.style.color = "#fcd34d";
+    }
+    if (notesEl && info.release_notes) {
+      notesEl.textContent = info.release_notes;
+      notesEl.style.display = "block";
     }
     if (btnApply) {
       btnApply.style.display = "inline-flex";
@@ -597,10 +603,12 @@ function renderUpdateStatus(info) {
       pill.className = "pill pill-success";
       pill.style.cursor = "default";
     }
+    if (cardPill) { cardPill.textContent = `v${cur} (Mới nhất)`; cardPill.className = "pill pill-success"; }
     if (txtEl) {
       txtEl.innerHTML = `Phiên bản hiện tại: <code>v${cur}</code> (Đã là bản mới nhất trên GitHub).`;
       txtEl.style.color = "#86efac";
     }
+    if (notesEl) notesEl.style.display = "none";
     if (btnApply) btnApply.style.display = "none";
   }
 }
@@ -956,57 +964,69 @@ function renderOfflineClients(clients) {
   }
 }
 
-function applyOfflineInputsForModule(mod) {
-  offlineModule = mod;
-  document.querySelectorAll("#offlineSubtabs .subtab-btn").forEach((b) => {
-    b.classList.toggle("active", b.dataset.offmod === mod);
-  });
-  const srcEl = document.getElementById("offSourceInput");
-  const dstEl = document.getElementById("offDestInput");
-  const dstGrp = document.getElementById("offDestGroup");
-  if (!srcEl || !dstEl || !dstGrp) return;
-  if (mod === "steam") {
-    srcEl.value = offlineConfig.steam_source || "D:/test/Steam";
-    dstEl.value = offlineConfig.steam_dest || "C:/Program Files (x86)/Steam";
-    dstGrp.style.display = "";
-  } else if (mod === "riot") {
-    srcEl.value = offlineConfig.riot_source || "D:/test/Riot Games";
-    dstEl.value = offlineConfig.riot_dest || "C:/Riot Games";
-    dstGrp.style.display = "";
-  } else if (mod === "delta") {
-    srcEl.value = offlineConfig.delta_source || "D:/test/Delta Force";
-    dstEl.value = offlineConfig.delta_dest || "C:/Delta Force";
-    dstGrp.style.display = "";
-  } else {
-    srcEl.value = offlineConfig.app_source || "";
-    dstEl.value = "";
-    dstGrp.style.display = "none";
-  }
+const offlineScanCache = { steam: [], riot: [], delta: [], copy: [], apps: [] };
+let browserTargetInputId = null;
+let browserCurrentPath = "";
+let browserParentPath = null;
+
+function applyOfflineConfigToInputs() {
+  const setVal = (id, val) => {
+    const el = document.getElementById(id);
+    if (el && !el.value && val) el.value = val;
+  };
+  setVal("offSrc_steam", offlineConfig.steam_source || "D:/test/Steam");
+  setVal("offDst_steam", offlineConfig.steam_dest || "C:/Program Files (x86)/Steam");
+  setVal("offSrc_riot", offlineConfig.riot_source || "D:/test/Riot Games");
+  setVal("offDst_riot", offlineConfig.riot_dest || "C:/Riot Games");
+  setVal("offSrc_delta", offlineConfig.delta_source || "D:/test/Delta Force");
+  setVal("offDst_delta", offlineConfig.delta_dest || "C:/Delta Force");
+  setVal("offSrc_copy", offlineConfig.copy_source || "");
+  setVal("offDst_copy", offlineConfig.copy_dest || "");
+  setVal("offSrc_apps", offlineConfig.app_source || "");
 }
 
-function renderOfflineItems(items) {
-  offlineItems = items || [];
-  const tbody = document.getElementById("offItemsBody");
-  const chkAll = document.getElementById("offSelectAll");
-  if (chkAll) chkAll.checked = false;
-  if (!tbody) return;
-  if (!offlineItems.length) {
-    tbody.innerHTML = '<tr><td colspan="5" style="padding:14px;color:#94a3b8;text-align:center;">Không tìm thấy mục nào trong thư mục nguồn.</td></tr>';
+function renderOfflineModuleTable(mod, items) {
+  offlineScanCache[mod] = items || [];
+  const wrap = document.getElementById(`offTableWrap_${mod}`);
+  if (!wrap) return;
+  const list = offlineScanCache[mod];
+  if (!list.length) {
+    wrap.innerHTML = '<div style="padding:8px 10px;font-size:12px;color:#94a3b8;background:rgba(15,23,42,0.45);border-radius:6px;">Chưa có dữ liệu quét. Bấm "Lưu &amp; Quét" để liệt kê.</div>';
     return;
   }
-  tbody.innerHTML = offlineItems
+  const rows = list
     .map(
       (it) => `
       <tr style="border-top:1px solid var(--border);">
-        <td style="padding:8px 10px;"><input type="checkbox" class="off-item-chk" value="${it.id}" checked /></td>
-        <td style="padding:8px 10px;"><strong>${it.name}</strong></td>
-        <td style="padding:8px 10px;"><span class="pill pill-info">${it.type}</span></td>
-        <td style="padding:8px 10px;white-space:nowrap;">${it.size_label || "--"}</td>
-        <td style="padding:8px 10px;font-family:monospace;font-size:12px;color:#cbd5e1;">${it.detail || ""}</td>
+        <td style="padding:6px 8px;width:32px;"><input type="checkbox" class="off-chk-${mod}" value="${it.id}" checked /></td>
+        <td style="padding:6px 8px;"><strong>${it.name}</strong></td>
+        <td style="padding:6px 8px;width:90px;"><span class="pill pill-info">${it.type}</span></td>
+        <td style="padding:6px 8px;width:100px;white-space:nowrap;">${it.size_label || "--"}</td>
+        <td style="padding:6px 8px;font-family:monospace;font-size:11px;color:#cbd5e1;">${it.detail || ""}</td>
       </tr>`
     )
     .join("");
-  if (chkAll) chkAll.checked = true;
+  wrap.innerHTML = `
+    <div style="overflow-x:auto;border:1px solid var(--border);border-radius:8px;">
+      <table style="width:100%;border-collapse:collapse;font-size:12px;">
+        <thead>
+          <tr style="background:rgba(148,163,184,0.08);text-align:left;">
+            <th style="padding:6px 8px;width:32px;"><input type="checkbox" class="off-chk-all" data-mod="${mod}" checked /></th>
+            <th style="padding:6px 8px;">Tên</th>
+            <th style="padding:6px 8px;width:90px;">Loại</th>
+            <th style="padding:6px 8px;width:100px;">Dung lượng</th>
+            <th style="padding:6px 8px;">Chi tiết / Lệnh</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`;
+  const chkAll = wrap.querySelector(".off-chk-all");
+  if (chkAll) {
+    chkAll.addEventListener("change", () => {
+      wrap.querySelectorAll(`.off-chk-${mod}`).forEach((cb) => { cb.checked = chkAll.checked; });
+    });
+  }
 }
 
 function renderOfflineStatus(st) {
@@ -1052,69 +1072,141 @@ async function loadOfflineConfig() {
   try {
     const res = await apiGet("/api/offline/config");
     offlineConfig = res.config || {};
+    applyOfflineConfigToInputs();
     renderOfflineClients(res.clients);
     renderOfflineStatus(res.status);
-    if (document.getElementById("offSourceInput") && !document.getElementById("offSourceInput").value) {
-      applyOfflineInputsForModule(offlineModule);
+    if (res.scans) {
+      for (const mod of ["steam", "riot", "delta", "copy", "apps"]) {
+        if (Array.isArray(res.scans[mod]) && (res.scans[mod].length > 0 || !offlineScanCache[mod].length)) {
+          renderOfflineModuleTable(mod, res.scans[mod]);
+        }
+      }
     }
   } catch (_e) {}
 }
 
-async function scanOfflineCurrent() {
-  const src = (document.getElementById("offSourceInput")?.value || "").trim();
-  const dst = (document.getElementById("offDestInput")?.value || "").trim();
-  const btn = document.getElementById("btnOfflineScan");
+async function scanOfflineModule(mod) {
+  const src = (document.getElementById(`offSrc_${mod}`)?.value || "").trim();
+  const dst = (document.getElementById(`offDst_${mod}`)?.value || "").trim();
+  const btn = document.querySelector(`.btn-off-scan[data-mod="${mod}"]`);
   if (btn) { btn.disabled = true; btn.textContent = "Đang quét..."; }
   try {
-    const res = await apiPost("/api/offline/scan", { module: offlineModule, source_dir: src, dest_dir: dst });
-    if (offlineModule === "steam") { offlineConfig.steam_source = src; offlineConfig.steam_dest = dst; }
-    else if (offlineModule === "riot") { offlineConfig.riot_source = src; offlineConfig.riot_dest = dst; }
-    else if (offlineModule === "delta") { offlineConfig.delta_source = src; offlineConfig.delta_dest = dst; }
-    else { offlineConfig.app_source = src; }
+    const res = await apiPost("/api/offline/scan", { module: mod, source_dir: src, dest_dir: dst });
     if (!res.ok) alert(res.message || "Lỗi quét thư mục");
-    renderOfflineItems(res.items || []);
+    renderOfflineModuleTable(mod, res.items || []);
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = "Lưu & Quét"; }
   }
 }
 
+async function deployOfflineModule(mod) {
+  const selected = Array.from(document.querySelectorAll(`.off-chk-${mod}:checked`)).map((c) => c.value);
+  if (!selected.length) {
+    alert("Hãy bấm Lưu & Quét rồi tích chọn ít nhất 1 mục.");
+    return;
+  }
+  const src = (document.getElementById(`offSrc_${mod}`)?.value || "").trim();
+  const dst = (document.getElementById(`offDst_${mod}`)?.value || "").trim();
+  const res = await apiPost("/api/offline/start", { module: mod, source_dir: src, dest_dir: dst, selected });
+  if (!res.ok) alert(res.message || "Không thể bắt đầu deploy.");
+  else renderOfflineStatus(await apiGet("/api/offline/status"));
+}
+
+async function openRemoteBrowser(targetInputId) {
+  browserTargetInputId = targetInputId;
+  const modal = document.getElementById("offlineBrowserModal");
+  if (!modal) return;
+  modal.style.display = "flex";
+  const initialPath = (document.getElementById(targetInputId)?.value || "").trim();
+  await browseRemotePath(initialPath);
+}
+
+function closeRemoteBrowser() {
+  const modal = document.getElementById("offlineBrowserModal");
+  if (modal) modal.style.display = "none";
+  browserTargetInputId = null;
+}
+
+async function browseRemotePath(pathStr) {
+  const listEl = document.getElementById("browserList");
+  const pathInp = document.getElementById("browserPathInput");
+  if (listEl) listEl.innerHTML = '<div style="padding:14px;color:#94a3b8;">Đang đọc thư mục trên máy chạy...</div>';
+  try {
+    const res = await apiGet(`/api/offline/browse?path=${encodeURIComponent(pathStr || "")}`);
+    browserCurrentPath = res.path || "";
+    browserParentPath = res.parent;
+    if (pathInp) pathInp.value = browserCurrentPath || "(Danh sách ổ đĩa)";
+    if (res.error) {
+      if (listEl) listEl.innerHTML = `<div style="padding:14px;color:#fca5a5;">${res.error}</div>`;
+      return;
+    }
+    const entries = res.entries || [];
+    if (!entries.length) {
+      if (listEl) listEl.innerHTML = '<div style="padding:14px;color:#94a3b8;">Thư mục trống.</div>';
+      return;
+    }
+    if (listEl) {
+      listEl.innerHTML = entries
+        .map((e) => {
+          const icon = e.kind === "drive" ? "💾" : e.kind === "dir" ? "📁" : "📄";
+          const clickable = e.kind !== "file" ? `data-bpath="${e.path}" style="cursor:pointer;"` : 'style="opacity:0.7;"';
+          return `<div class="browser-row" ${clickable} style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid rgba(148,163,184,0.12);font-size:13px;"><span>${icon} ${e.name}</span><span style="color:#94a3b8;font-size:11px;">${e.detail || ""}</span></div>`;
+        })
+        .join("");
+      listEl.querySelectorAll(".browser-row[data-bpath]").forEach((row) => {
+        row.addEventListener("click", () => browseRemotePath(row.dataset.bpath));
+      });
+    }
+  } catch (err) {
+    if (listEl) listEl.innerHTML = `<div style="padding:14px;color:#fca5a5;">Lỗi: ${err.message}</div>`;
+  }
+}
+
 function initOfflineInstallerUI() {
-  document.querySelectorAll("#offlineSubtabs .subtab-btn").forEach((btn) => {
+  document.querySelectorAll("#offlineMainTabs .subtab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
-      applyOfflineInputsForModule(btn.dataset.offmod);
-      renderOfflineItems([]);
+      document.querySelectorAll("#offlineMainTabs .subtab-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      const isGames = btn.dataset.offtab === "games";
+      const pg = document.getElementById("offPaneGames");
+      const pc = document.getElementById("offPaneCopy");
+      if (pg) pg.style.display = isGames ? "" : "none";
+      if (pc) pc.style.display = isGames ? "none" : "";
     });
   });
   const btnRef = document.getElementById("btnOfflineRefreshClients");
   if (btnRef) btnRef.addEventListener("click", loadOfflineConfig);
-  const btnScan = document.getElementById("btnOfflineScan");
-  if (btnScan) btnScan.addEventListener("click", scanOfflineCurrent);
-  const chkAll = document.getElementById("offSelectAll");
-  if (chkAll) {
-    chkAll.addEventListener("change", () => {
-      document.querySelectorAll(".off-item-chk").forEach((cb) => { cb.checked = chkAll.checked; });
-    });
-  }
-  const btnStart = document.getElementById("btnOfflineStart");
-  if (btnStart) {
-    btnStart.addEventListener("click", async () => {
-      const selected = Array.from(document.querySelectorAll(".off-item-chk:checked")).map((c) => c.value);
-      if (!selected.length) {
-        alert("Hãy chọn ít nhất 1 mục để deploy/cài đặt.");
-        return;
-      }
-      const src = (document.getElementById("offSourceInput")?.value || "").trim();
-      const dst = (document.getElementById("offDestInput")?.value || "").trim();
-      const res = await apiPost("/api/offline/start", { module: offlineModule, source_dir: src, dest_dir: dst, selected });
-      if (!res.ok) alert(res.message || "Không thể bắt đầu deploy.");
-      else renderOfflineStatus(await apiGet("/api/offline/status"));
-    });
-  }
+  document.querySelectorAll(".btn-off-scan").forEach((btn) => {
+    btn.addEventListener("click", () => scanOfflineModule(btn.dataset.mod));
+  });
+  document.querySelectorAll(".btn-off-deploy").forEach((btn) => {
+    btn.addEventListener("click", () => deployOfflineModule(btn.dataset.mod));
+  });
+  document.querySelectorAll(".btn-browse").forEach((btn) => {
+    btn.addEventListener("click", () => openRemoteBrowser(btn.dataset.target));
+  });
   const btnCancel = document.getElementById("btnOfflineCancel");
   if (btnCancel) {
     btnCancel.addEventListener("click", async () => {
       const res = await apiPost("/api/offline/cancel");
       renderOfflineStatus(res.status);
+    });
+  }
+  const btnBClose = document.getElementById("btnBrowserClose");
+  const btnBCancel = document.getElementById("btnBrowserCancel");
+  const btnBDrives = document.getElementById("btnBrowserDrives");
+  const btnBUp = document.getElementById("btnBrowserUp");
+  const btnBSelect = document.getElementById("btnBrowserSelect");
+  if (btnBClose) btnBClose.addEventListener("click", closeRemoteBrowser);
+  if (btnBCancel) btnBCancel.addEventListener("click", closeRemoteBrowser);
+  if (btnBDrives) btnBDrives.addEventListener("click", () => browseRemotePath(""));
+  if (btnBUp) btnBUp.addEventListener("click", () => { if (browserParentPath !== null) browseRemotePath(browserParentPath); });
+  if (btnBSelect) {
+    btnBSelect.addEventListener("click", () => {
+      if (browserTargetInputId && browserCurrentPath) {
+        const el = document.getElementById(browserTargetInputId);
+        if (el) el.value = browserCurrentPath;
+      }
+      closeRemoteBrowser();
     });
   }
 }

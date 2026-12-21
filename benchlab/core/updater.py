@@ -195,51 +195,140 @@ def compute_target_exe_path(current_exe: Path, asset_name: Optional[str], latest
     return current_exe
 
 
+def spawn_detached_batch(bat_path: Path, cwd: Optional[Path] = None) -> None:
+    """Launch a .bat script detached from the current process & job so it survives os._exit(0) on Windows."""
+    if sys.platform != "win32":
+        return
+    # Do NOT combine CREATE_NO_WINDOW and DETACHED_PROCESS (invalid per Win32 docs).
+    # Use CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW with DEVNULL std handles so cmd.exe runs reliably.
+    creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200) | getattr(
+        subprocess, "CREATE_NO_WINDOW", 0x08000000
+    )
+    subprocess.Popen(
+        ["cmd.exe", "/d", "/c", str(bat_path)],
+        cwd=str(cwd or bat_path.parent),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=creationflags,
+        close_fds=True,
+    )
+
+
+def build_windows_restart_script(
+    pid: int,
+    exe_path: Path,
+    relaunch_args: Optional[List[str]] = None,
+    ppid: int = 0,
+) -> str:
+    """Build batch script that waits for old EXE (and PyInstaller parent bootloader) to exit, then relaunches."""
+    args_str = " ".join(f'"{a}"' if " " in a else a for a in (relaunch_args or ["--remote"]))
+    log_file = Path(tempfile.gettempdir()) / "benchlab_restart.log"
+    lines = [
+        "@echo off",
+        "setlocal",
+        f'echo [%DATE% %TIME%] Restart started for pid={pid} ppid={ppid} exe="{exe_path}" >> "{log_file}"',
+        "set /a TRIES=0",
+        ":wait_exit",
+        f'tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul',
+        "if not errorlevel 1 (",
+        "    set /a TRIES+=1",
+        "    if %TRIES% LSS 20 (",
+        "        ping -n 2 127.0.0.1 >nul",
+        "        goto wait_exit",
+        "    )",
+        ")",
+    ]
+    if ppid and ppid != pid:
+        lines.extend([
+            "set /a PTRIES=0",
+            ":wait_parent",
+            f'tasklist /FI "PID eq {ppid}" 2>nul | find "{ppid}" >nul',
+            "if not errorlevel 1 (",
+            "    set /a PTRIES+=1",
+            "    if %PTRIES% LSS 20 (",
+            "        ping -n 2 127.0.0.1 >nul",
+            "        goto wait_parent",
+            "    )",
+            ")",
+        ])
+    lines.extend([
+        "ping -n 2 127.0.0.1 >nul",
+        f'echo [%DATE% %TIME%] Launching "{exe_path}" {args_str} >> "{log_file}"',
+        f'start "BenchLab Pro" "{exe_path}" {args_str}'.rstrip(),
+        '(goto) 2>nul & del "%~f0"',
+        "",
+    ])
+    return "\r\n".join(lines)
+
+
 def build_windows_swap_script(
     pid: int,
     old_exe: Path,
     staged_exe: Path,
     target_exe: Path,
     relaunch_args: Optional[List[str]] = None,
+    ppid: int = 0,
 ) -> str:
-    """Build batch script that waits for `pid` to exit, swaps old EXE with staged EXE, and relaunches."""
-    args_str = " ".join(f'"{a}"' if " " in a else a for a in (relaunch_args or []))
-    launch_line = f'start "" "{target_exe}" {args_str}'.rstrip()
-    return "\r\n".join([
+    """Build batch script that waits for `pid` (and PyInstaller parent `ppid`) to exit, swaps EXE, and relaunches."""
+    args_str = " ".join(f'"{a}"' if " " in a else a for a in (relaunch_args or ["--remote"]))
+    log_file = Path(tempfile.gettempdir()) / "benchlab_self_update.log"
+    launch_line = f'start "BenchLab Pro" "{target_exe}" {args_str}'.rstrip()
+    lines = [
         "@echo off",
         "setlocal",
         f"set OLD_EXE={old_exe}",
         f"set STAGED_EXE={staged_exe}",
         f"set NEW_EXE={target_exe}",
+        f'echo [%DATE% %TIME%] Self-update started pid={pid} ppid={ppid} old="{old_exe}" new="{target_exe}" >> "{log_file}"',
         "set /a TRIES=0",
         ":wait_exit",
         f'tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul',
         "if not errorlevel 1 (",
         "    set /a TRIES+=1",
-        "    if %TRIES% GEQ 30 goto do_swap",
+        "    if %TRIES% GEQ 30 goto wait_parent",
         "    ping -n 2 127.0.0.1 >nul",
         "    goto wait_exit",
         ")",
+        ":wait_parent",
+    ]
+    if ppid and ppid != pid:
+        lines.extend([
+            "set /a PTRIES=0",
+            ":wait_parent_loop",
+            f'tasklist /FI "PID eq {ppid}" 2>nul | find "{ppid}" >nul',
+            "if not errorlevel 1 (",
+            "    set /a PTRIES+=1",
+            "    if %PTRIES% GEQ 30 goto do_swap",
+            "    ping -n 2 127.0.0.1 >nul",
+            "    goto wait_parent_loop",
+            ")",
+        ])
+    lines.extend([
         ":do_swap",
+        "ping -n 2 127.0.0.1 >nul",
         "set /a MV_TRIES=0",
         ":retry_move",
         'if exist "%OLD_EXE%" if /I not "%OLD_EXE%"=="%NEW_EXE%" del /f /q "%OLD_EXE%" >nul 2>nul',
         'move /y "%STAGED_EXE%" "%NEW_EXE%" >nul 2>nul',
         "if errorlevel 1 (",
         "    set /a MV_TRIES+=1",
-        "    if %MV_TRIES% LSS 10 (",
+        "    if %MV_TRIES% LSS 15 (",
         "        ping -n 2 127.0.0.1 >nul",
         "        goto retry_move",
         "    )",
         ")",
         'if exist "%NEW_EXE%" (',
+        f'    echo [%DATE% %TIME%] Launching new EXE >> "{log_file}"',
         f"    {launch_line}",
-        ") else if exist \"%STAGED_EXE%\" (",
-        f'    start "" "{staged_exe}" {args_str}'.rstrip(),
+        ') else if exist "%STAGED_EXE%" (',
+        f'    echo [%DATE% %TIME%] Fallback launching staged EXE >> "{log_file}"',
+        f'    start "BenchLab Pro" "{staged_exe}" {args_str}'.rstrip(),
         ")",
         '(goto) 2>nul & del "%~f0"',
         "",
     ])
+    return "\r\n".join(lines)
 
 
 def spawn_frozen_self_update(
@@ -251,23 +340,18 @@ def spawn_frozen_self_update(
     """Write temporary swap .bat and spawn it detached so current frozen EXE can exit immediately."""
     current_exe = Path(sys.executable).resolve()
     target_exe = compute_target_exe_path(current_exe, asset_name, latest_version)
+    ppid = os.getppid() if getattr(sys, "frozen", False) else 0
     script_text = build_windows_swap_script(
         pid=os.getpid(),
         old_exe=current_exe,
         staged_exe=staged_exe.resolve(),
         target_exe=target_exe,
-        relaunch_args=relaunch_args if relaunch_args is not None else sys.argv[1:],
+        relaunch_args=relaunch_args if relaunch_args is not None else (sys.argv[1:] or ["--remote"]),
+        ppid=ppid,
     )
     bat_path = Path(tempfile.gettempdir()) / f"benchlab_self_update_{os.getpid()}.bat"
     bat_path.write_text(script_text, encoding="utf-8")
-
-    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
-    subprocess.Popen(
-        ["cmd", "/c", str(bat_path)],
-        cwd=str(target_exe.parent),
-        creationflags=creationflags,
-        close_fds=True,
-    )
+    spawn_detached_batch(bat_path, cwd=target_exe.parent)
     return target_exe
 
 

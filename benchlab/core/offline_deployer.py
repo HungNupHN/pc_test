@@ -35,8 +35,129 @@ DEFAULT_OFFLINE_CONFIG: Dict[str, str] = {
     "riot_dest": "C:/Riot Games",
     "delta_source": "D:/test/Delta Force",
     "delta_dest": "C:/Delta Force",
+    "copy_source": "",
+    "copy_dest": "",
     "app_source": "",
 }
+
+
+def list_remote_directory(path_str: str = "", mock_mode: bool = False) -> Dict[str, Any]:
+    """List Windows drives (when path empty) or subdirectories & preview files for Remote Folder Browser."""
+    raw = (path_str or "").strip()
+    if mock_mode or not IS_WINDOWS:
+        if not raw:
+            return {
+                "path": "",
+                "parent": None,
+                "is_drives": True,
+                "entries": [
+                    {"name": "C:\\", "path": "C:/", "kind": "drive", "detail": "210 GB trống / 476 GB"},
+                    {"name": "D:\\", "path": "D:/", "kind": "drive", "detail": "540 GB trống / 931 GB"},
+                ],
+            }
+        norm = raw.replace("\\", "/").rstrip("/")
+        if norm.upper() == "D:":
+            return {
+                "path": "D:/",
+                "parent": "",
+                "is_drives": False,
+                "entries": [
+                    {"name": "test", "path": "D:/test", "kind": "dir", "detail": "Thư mục"},
+                    {"name": "Installers", "path": "D:/Installers", "kind": "dir", "detail": "Thư mục"},
+                ],
+            }
+        if norm.lower() == "d:/test":
+            return {
+                "path": "D:/test",
+                "parent": "D:/",
+                "is_drives": False,
+                "entries": [
+                    {"name": "Steam", "path": "D:/test/Steam", "kind": "dir", "detail": "Thư mục"},
+                    {"name": "Riot Games", "path": "D:/test/Riot Games", "kind": "dir", "detail": "Thư mục"},
+                    {"name": "Delta Force", "path": "D:/test/Delta Force", "kind": "dir", "detail": "Thư mục"},
+                ],
+            }
+        return {
+            "path": norm,
+            "parent": str(Path(norm).parent).replace("\\", "/") if "/" in norm else "",
+            "is_drives": False,
+            "entries": [
+                {"name": "setup_example.exe", "path": f"{norm}/setup_example.exe", "kind": "file", "detail": "24.5 MB"},
+            ],
+        }
+
+    if not raw:
+        entries: List[Dict[str, str]] = []
+        try:
+            import psutil
+
+            seen: set[str] = set()
+            for part in psutil.disk_partitions(all=False):
+                dev = part.device
+                if dev in seen or not os.path.exists(dev):
+                    continue
+                seen.add(dev)
+                detail = part.fstype or "Drive"
+                try:
+                    usage = shutil.disk_usage(dev)
+                    detail = f"{format_bytes(usage.free)} trống / {format_bytes(usage.total)}"
+                except OSError:
+                    pass
+                entries.append({
+                    "name": dev,
+                    "path": dev.replace("\\", "/"),
+                    "kind": "drive",
+                    "detail": detail,
+                })
+        except Exception:
+            for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
+                drv = f"{letter}:\\"
+                if os.path.exists(drv):
+                    entries.append({"name": drv, "path": f"{letter}:/", "kind": "drive", "detail": "Drive"})
+        return {"path": "", "parent": None, "is_drives": True, "entries": entries}
+
+    target = Path(raw)
+    if not target.exists() or not target.is_dir():
+        return {"path": raw, "parent": "", "is_drives": False, "entries": [], "error": f"Không truy cập được: {raw}"}
+
+    # Determine parent (if at drive root like D:\ -> parent is "" to return to drives list)
+    parent_path = str(target.parent)
+    if target.resolve() == target.parent.resolve():
+        parent_str = ""
+    else:
+        parent_str = parent_path.replace("\\", "/")
+
+    dirs: List[Dict[str, str]] = []
+    files: List[Dict[str, str]] = []
+    try:
+        for item in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+            if item.is_dir():
+                dirs.append({
+                    "name": item.name,
+                    "path": str(item).replace("\\", "/"),
+                    "kind": "dir",
+                    "detail": "Thư mục",
+                })
+            elif len(files) < 60 and item.suffix.lower() in (".exe", ".msi", ".acf", ".zip", ".7z", ".rar"):
+                try:
+                    sz = format_bytes(item.stat().st_size)
+                except OSError:
+                    sz = ""
+                files.append({
+                    "name": item.name,
+                    "path": str(item).replace("\\", "/"),
+                    "kind": "file",
+                    "detail": sz,
+                })
+    except PermissionError:
+        return {"path": str(target).replace("\\", "/"), "parent": parent_str, "is_drives": False, "entries": [], "error": "Không có quyền đọc thư mục này."}
+
+    return {
+        "path": str(target).replace("\\", "/"),
+        "parent": parent_str,
+        "is_drives": False,
+        "entries": dirs + files,
+    }
 
 
 def to_forward_slashes(path: Any) -> str:
@@ -561,6 +682,33 @@ def scan_silent_apps(source_dir: str, mock_mode: bool = False) -> List[Dict[str,
     return out
 
 
+def scan_copy_folder(source_dir: str, mock_mode: bool = False) -> List[Dict[str, Any]]:
+    if mock_mode or not IS_WINDOWS:
+        name = Path(source_dir).name if source_dir else "SampleFolder"
+        return [
+            {"id": "__folder__", "name": name or "SampleFolder", "path": source_dir or "D:/SampleFolder", "size_bytes": 1200 * 1024**2, "size_label": "1.17 GB", "type": "Folder", "detail": "Copy toàn bộ thư mục"},
+        ]
+    src = Path(source_dir)
+    if not src.exists():
+        return []
+    if src.is_file():
+        sz = src.stat().st_size
+        return [{"id": src.name, "name": src.name, "path": str(src), "size_bytes": sz, "size_label": format_bytes(sz), "type": "File", "detail": str(src)}]
+    out: List[Dict[str, Any]] = []
+    for item in sorted(src.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+        sz = get_dir_size(item) if item.is_dir() else item.stat().st_size
+        out.append({
+            "id": item.name,
+            "name": item.name,
+            "path": str(item),
+            "size_bytes": sz,
+            "size_label": format_bytes(sz),
+            "type": "Folder" if item.is_dir() else "File",
+            "detail": str(item),
+        })
+    return out
+
+
 def scan_module(module: str, source_dir: str, mock_mode: bool = False) -> List[Dict[str, Any]]:
     if module == "steam":
         return scan_steam(source_dir, mock_mode=mock_mode)
@@ -570,6 +718,8 @@ def scan_module(module: str, source_dir: str, mock_mode: bool = False) -> List[D
         return scan_delta(source_dir, mock_mode=mock_mode)
     if module == "apps":
         return scan_silent_apps(source_dir, mock_mode=mock_mode)
+    if module == "copy":
+        return scan_copy_folder(source_dir, mock_mode=mock_mode)
     raise ValueError(f"Unknown offline module: {module}")
 
 
@@ -584,6 +734,13 @@ class OfflineDeployManager:
         self._cancel_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._logs: Deque[Dict[str, str]] = deque(maxlen=150)
+        self._last_scans: Dict[str, List[Dict[str, Any]]] = {
+            "steam": [],
+            "riot": [],
+            "delta": [],
+            "copy": [],
+            "apps": [],
+        }
         self._state: Dict[str, Any] = {
             "status": "idle",
             "module": "",
@@ -608,6 +765,14 @@ class OfflineDeployManager:
     def get_status(self) -> Dict[str, Any]:
         with self._lock:
             return {**self._state, "logs": list(self._logs)}
+
+    def set_last_scan(self, module: str, items: List[Dict[str, Any]]) -> None:
+        with self._lock:
+            self._last_scans[module] = list(items)
+
+    def get_last_scans(self) -> Dict[str, List[Dict[str, Any]]]:
+        with self._lock:
+            return {k: list(v) for k, v in self._last_scans.items()}
 
     def is_running(self) -> bool:
         with self._lock:
@@ -635,6 +800,8 @@ class OfflineDeployManager:
             cfg_updates = {"riot_source": source_dir, "riot_dest": dest_dir}
         elif module == "delta":
             cfg_updates = {"delta_source": source_dir, "delta_dest": dest_dir}
+        elif module == "copy":
+            cfg_updates = {"copy_source": source_dir, "copy_dest": dest_dir}
         elif module == "apps":
             cfg_updates = {"app_source": source_dir}
         else:
@@ -826,6 +993,37 @@ class OfflineDeployManager:
                         self._update(status="cancelled", message=f"Đã hủy khi copy {it['name']}.")
                         return
                     self._log("SUCCESS", f"[Delta Force] Đã deploy xong {it['name']}!")
+
+                elif module == "copy":
+                    src_item = Path(it["path"])
+                    if src_item.is_dir():
+                        target_folder = dest_root / src_item.name
+                        self._log("INFO", f"[Copy] Đang copy thư mục {it['name']} ({it['size_label']}) -> {target_folder}")
+                        ok, b_dir = _copy_tree_with_progress(
+                            src_item, target_folder,
+                            progress_cb=self._on_progress,
+                            cancel_event=self._cancel_event,
+                            log_cb=lambda m: self._log("INFO", m),
+                            initial_copied=copied_so_far,
+                            overall_total=total_bytes,
+                        )
+                        copied_so_far += b_dir
+                    else:
+                        dest_file = dest_root / src_item.name
+                        self._log("INFO", f"[Copy] Đang copy file {it['name']} ({it['size_label']}) -> {dest_file}")
+                        ok, b_file = _copy_file_chunked(
+                            src_item, dest_file,
+                            progress_cb=self._on_progress,
+                            cancel_event=self._cancel_event,
+                            overall_copied=copied_so_far,
+                            overall_total=total_bytes,
+                            speed_tracker=SpeedTracker(),
+                        )
+                        copied_so_far += b_file
+                    if not ok:
+                        self._update(status="cancelled", message=f"Đã hủy khi copy {it['name']}.")
+                        return
+                    self._log("SUCCESS", f"[Copy] Đã copy xong {it['name']}!")
 
             self._update(
                 status="completed",
