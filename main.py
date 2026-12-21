@@ -73,7 +73,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--pin", default=None, help="Mã PIN bảo vệ API khi bật --remote.")
     parser.add_argument("--host", default=None, help="Địa chỉ bind tùy chỉnh (mặc định 127.0.0.1).")
-    parser.add_argument("--port", type=int, default=58000, help="Cổng HTTP/WebSocket (mặc định 58000).")
+    parser.add_argument("--port", type=int, default=80, help="Cổng HTTP/WebSocket (mặc định 80, tự fallback 58000 nếu bận).")
     parser.add_argument(
         "--open-browser",
         action="store_true",
@@ -113,6 +113,20 @@ def _ensure_admin_on_windows() -> None:
     rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, params, None, 1)
     if rc > 32:
         sys.exit(0)
+
+
+def _can_bind_port(host: str, port: int) -> bool:
+    """Return True if `host:port` is free to bind right now."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind((host, port))
+            return True
+    except OSError:
+        return False
+
+
+def _format_url(host: str, port: int) -> str:
+    return f"http://{host}" if port == 80 else f"http://{host}:{port}"
 
 
 def _wait_for_port_free(host: str, port: int, timeout_sec: float = 6.0) -> None:
@@ -182,10 +196,14 @@ def main() -> None:
     default_host = "0.0.0.0" if ((is_windows and not args.local_only) or args.remote) else "127.0.0.1"
     host = args.host or default_host
     port = args.port
-    local_url = f"http://127.0.0.1:{port}"
+    _wait_for_port_free(host, port, timeout_sec=3.0 if port == 80 else 6.0)
+    if port == 80 and not _can_bind_port(host, 80):
+        print("[WARN] Cổng 80 đang bị tiến trình khác chiếm — tự chuyển sang cổng 58000.")
+        port = 58000
+        _wait_for_port_free(host, port)
+    local_url = _format_url("127.0.0.1", port)
     if is_windows and not mock_mode and host == "0.0.0.0":
         _ensure_firewall_rule(port)
-    _wait_for_port_free(host, port)
 
     print("=" * 68)
     print(f"  BenchLab Pro v{__version__}  |  Mode: {'MOCK SIMULATION' if mock_mode else 'WINDOWS NATIVE'}")
@@ -193,7 +211,7 @@ def main() -> None:
         print(f"  Admin    : {'YES (Administrator)' if is_admin() else 'NO (Standard User)'}")
     print(f"  Local UI : {local_url}  (Mở trực tiếp trên máy chạy)")
     if host == "0.0.0.0":
-        print(f"  LAN UI   : http://{_get_lan_ip()}:{port}  (Mở từ máy khác trong LAN)")
+        print(f"  LAN UI   : {_format_url(_get_lan_ip(), port)}  (Mở từ máy khác trong LAN)")
     if args.pin:
         print("  Security : Remote PIN protection ENABLED")
     print("  Stop     : Ctrl+Shift+F12 / Pause (Windows) hoặc Emergency Stop trên UI")

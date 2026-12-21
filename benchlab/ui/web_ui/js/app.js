@@ -4,11 +4,12 @@
 
 const VIEW_TITLES = {
   dashboard: "1. Chuẩn bị & Môi trường Lab",
-  perf: "2. Performance Benchmark (Tool Readiness · Synthetic · Real-World)",
-  display: "3. Display & Color Calibration Lab",
-  network: "4. Connectivity, I/O & System Latency Lab",
-  monitor: "5. Live Execution Monitor",
-  results: "6. Results & Runs Viewer",
+  offline: "2. Offline Installer (Game & Silent Apps)",
+  perf: "3. Performance Benchmark (Tool Readiness · Synthetic · Real-World)",
+  display: "4. Display & Color Calibration Lab",
+  network: "5. Connectivity, I/O & System Latency Lab",
+  monitor: "6. Live Execution Monitor",
+  results: "7. Results & Runs Viewer",
 };
 
 let chartCtrl = null;
@@ -17,6 +18,10 @@ let suitesData = { presets: {}, tests: [] };
 let activePreset = "";
 let currentRunStatus = "IDLE";
 let latestUpdateInfo = null;
+let offlineConfig = {};
+let offlineModule = "steam";
+let offlineItems = [];
+let offlinePollTimer = null;
 let ws = null;
 
 async function apiGet(path) {
@@ -49,6 +54,9 @@ function switchView(viewId) {
   }
   if (viewId === "results") {
     refreshRuns();
+  }
+  if (viewId === "offline") {
+    loadOfflineConfig();
   }
 }
 
@@ -673,7 +681,7 @@ async function bootstrap() {
   async function startAllSelected() {
     const selected = Array.from(document.querySelectorAll(".test-checkbox:checked")).map((c) => c.value);
     if (!selected.length) {
-      alert("Vui lòng chọn ít nhất 1 bài test ở Tab 2 (Performance) hoặc Tab 3 (Đo màu) trước khi bấm PLAY.");
+      alert("Vui lòng chọn ít nhất 1 bài test ở Tab 3 (Performance) hoặc Tab 4 (Đo màu) trước khi bấm PLAY.");
       switchView("perf");
       return;
     }
@@ -910,6 +918,8 @@ async function bootstrap() {
   updateRunState(histData.run_state);
   scanSpyder();
   checkForAppUpdates(true);
+  initOfflineInstallerUI();
+  loadOfflineConfig();
 
   const btnManualConfirmDone = document.getElementById("btnManualConfirmDone");
   if (btnManualConfirmDone) {
@@ -922,6 +932,191 @@ async function bootstrap() {
     });
   }
   connectWebSocket();
+}
+
+function renderOfflineClients(clients) {
+  if (!clients) return;
+  const map = [
+    ["offClientSteam", "Steam", clients.steam],
+    ["offClientRiot", "Riot Client", clients.riot],
+    ["offClientDelta", "Delta Force / Garena", clients.delta_garena],
+  ];
+  for (const [id, label, info] of map) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    if (info && info.installed) {
+      el.textContent = `${label}: Đã cài`;
+      el.className = "pill pill-success";
+      el.title = info.path || "";
+    } else {
+      el.textContent = `${label}: Chưa cài`;
+      el.className = "pill pill-warn";
+      el.title = "";
+    }
+  }
+}
+
+function applyOfflineInputsForModule(mod) {
+  offlineModule = mod;
+  document.querySelectorAll("#offlineSubtabs .subtab-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.offmod === mod);
+  });
+  const srcEl = document.getElementById("offSourceInput");
+  const dstEl = document.getElementById("offDestInput");
+  const dstGrp = document.getElementById("offDestGroup");
+  if (!srcEl || !dstEl || !dstGrp) return;
+  if (mod === "steam") {
+    srcEl.value = offlineConfig.steam_source || "D:/test/Steam";
+    dstEl.value = offlineConfig.steam_dest || "C:/Program Files (x86)/Steam";
+    dstGrp.style.display = "";
+  } else if (mod === "riot") {
+    srcEl.value = offlineConfig.riot_source || "D:/test/Riot Games";
+    dstEl.value = offlineConfig.riot_dest || "C:/Riot Games";
+    dstGrp.style.display = "";
+  } else if (mod === "delta") {
+    srcEl.value = offlineConfig.delta_source || "D:/test/Delta Force";
+    dstEl.value = offlineConfig.delta_dest || "C:/Delta Force";
+    dstGrp.style.display = "";
+  } else {
+    srcEl.value = offlineConfig.app_source || "";
+    dstEl.value = "";
+    dstGrp.style.display = "none";
+  }
+}
+
+function renderOfflineItems(items) {
+  offlineItems = items || [];
+  const tbody = document.getElementById("offItemsBody");
+  const chkAll = document.getElementById("offSelectAll");
+  if (chkAll) chkAll.checked = false;
+  if (!tbody) return;
+  if (!offlineItems.length) {
+    tbody.innerHTML = '<tr><td colspan="5" style="padding:14px;color:#94a3b8;text-align:center;">Không tìm thấy mục nào trong thư mục nguồn.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = offlineItems
+    .map(
+      (it) => `
+      <tr style="border-top:1px solid var(--border);">
+        <td style="padding:8px 10px;"><input type="checkbox" class="off-item-chk" value="${it.id}" checked /></td>
+        <td style="padding:8px 10px;"><strong>${it.name}</strong></td>
+        <td style="padding:8px 10px;"><span class="pill pill-info">${it.type}</span></td>
+        <td style="padding:8px 10px;white-space:nowrap;">${it.size_label || "--"}</td>
+        <td style="padding:8px 10px;font-family:monospace;font-size:12px;color:#cbd5e1;">${it.detail || ""}</td>
+      </tr>`
+    )
+    .join("");
+  if (chkAll) chkAll.checked = true;
+}
+
+function renderOfflineStatus(st) {
+  if (!st) return;
+  const pill = document.getElementById("offStatusPill");
+  const txt = document.getElementById("offProgressText");
+  const stats = document.getElementById("offProgressStats");
+  const fill = document.getElementById("offProgressFill");
+  const logBox = document.getElementById("consoleLogOffline");
+  if (pill) {
+    const s = (st.status || "idle").toUpperCase();
+    pill.textContent = s;
+    pill.className = s === "RUNNING" ? "pill pill-running" : s === "COMPLETED" ? "pill pill-success" : s === "ERROR" ? "pill pill-danger" : s === "CANCELLED" ? "pill pill-warn" : "pill pill-neutral";
+  }
+  if (txt) txt.textContent = st.message || "Sẵn sàng.";
+  if (stats) stats.textContent = `${st.percent || 0}% · ${st.speed_text || "0.0 MB/s"} · ETA ${st.eta_text || "--:--"}`;
+  if (fill) fill.style.width = `${Math.min(100, Math.max(0, st.percent || 0))}%`;
+  if (logBox && Array.isArray(st.logs)) {
+    logBox.innerHTML = st.logs
+      .map((l) => `<div class="log-line log-${(l.level || "INFO").toLowerCase()}"><span class="log-time">[${l.time}]</span> <span class="log-lvl">[${l.level}]</span> ${l.message}</div>`)
+      .join("");
+    logBox.scrollTop = logBox.scrollHeight;
+  }
+  if (st.status === "running" && !offlinePollTimer) {
+    offlinePollTimer = setInterval(async () => {
+      try {
+        const cur = await apiGet("/api/offline/status");
+        renderOfflineStatus(cur);
+        if (cur.status !== "running") {
+          clearInterval(offlinePollTimer);
+          offlinePollTimer = null;
+          loadOfflineConfig();
+        }
+      } catch (_e) {
+        clearInterval(offlinePollTimer);
+        offlinePollTimer = null;
+      }
+    }, 600);
+  }
+}
+
+async function loadOfflineConfig() {
+  try {
+    const res = await apiGet("/api/offline/config");
+    offlineConfig = res.config || {};
+    renderOfflineClients(res.clients);
+    renderOfflineStatus(res.status);
+    if (document.getElementById("offSourceInput") && !document.getElementById("offSourceInput").value) {
+      applyOfflineInputsForModule(offlineModule);
+    }
+  } catch (_e) {}
+}
+
+async function scanOfflineCurrent() {
+  const src = (document.getElementById("offSourceInput")?.value || "").trim();
+  const dst = (document.getElementById("offDestInput")?.value || "").trim();
+  const btn = document.getElementById("btnOfflineScan");
+  if (btn) { btn.disabled = true; btn.textContent = "Đang quét..."; }
+  try {
+    const res = await apiPost("/api/offline/scan", { module: offlineModule, source_dir: src, dest_dir: dst });
+    if (offlineModule === "steam") { offlineConfig.steam_source = src; offlineConfig.steam_dest = dst; }
+    else if (offlineModule === "riot") { offlineConfig.riot_source = src; offlineConfig.riot_dest = dst; }
+    else if (offlineModule === "delta") { offlineConfig.delta_source = src; offlineConfig.delta_dest = dst; }
+    else { offlineConfig.app_source = src; }
+    if (!res.ok) alert(res.message || "Lỗi quét thư mục");
+    renderOfflineItems(res.items || []);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "Lưu & Quét"; }
+  }
+}
+
+function initOfflineInstallerUI() {
+  document.querySelectorAll("#offlineSubtabs .subtab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyOfflineInputsForModule(btn.dataset.offmod);
+      renderOfflineItems([]);
+    });
+  });
+  const btnRef = document.getElementById("btnOfflineRefreshClients");
+  if (btnRef) btnRef.addEventListener("click", loadOfflineConfig);
+  const btnScan = document.getElementById("btnOfflineScan");
+  if (btnScan) btnScan.addEventListener("click", scanOfflineCurrent);
+  const chkAll = document.getElementById("offSelectAll");
+  if (chkAll) {
+    chkAll.addEventListener("change", () => {
+      document.querySelectorAll(".off-item-chk").forEach((cb) => { cb.checked = chkAll.checked; });
+    });
+  }
+  const btnStart = document.getElementById("btnOfflineStart");
+  if (btnStart) {
+    btnStart.addEventListener("click", async () => {
+      const selected = Array.from(document.querySelectorAll(".off-item-chk:checked")).map((c) => c.value);
+      if (!selected.length) {
+        alert("Hãy chọn ít nhất 1 mục để deploy/cài đặt.");
+        return;
+      }
+      const src = (document.getElementById("offSourceInput")?.value || "").trim();
+      const dst = (document.getElementById("offDestInput")?.value || "").trim();
+      const res = await apiPost("/api/offline/start", { module: offlineModule, source_dir: src, dest_dir: dst, selected });
+      if (!res.ok) alert(res.message || "Không thể bắt đầu deploy.");
+      else renderOfflineStatus(await apiGet("/api/offline/status"));
+    });
+  }
+  const btnCancel = document.getElementById("btnOfflineCancel");
+  if (btnCancel) {
+    btnCancel.addEventListener("click", async () => {
+      const res = await apiPost("/api/offline/cancel");
+      renderOfflineStatus(res.status);
+    });
+  }
 }
 
 window.addEventListener("DOMContentLoaded", bootstrap);

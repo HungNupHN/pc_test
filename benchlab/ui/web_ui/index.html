@@ -23,20 +23,23 @@
         <button class="nav-item active" data-view="dashboard">
           <span>1. Chuẩn bị &amp; Môi trường</span>
         </button>
+        <button class="nav-item" data-view="offline">
+          <span>2. Offline Installer</span>
+        </button>
         <button class="nav-item" data-view="perf">
-          <span>2. Performance Benchmark</span>
+          <span>3. Performance Benchmark</span>
         </button>
         <button class="nav-item" data-view="display">
-          <span>3. Display &amp; Color Lab</span>
+          <span>4. Display &amp; Color Lab</span>
         </button>
         <button class="nav-item" data-view="network">
-          <span>4. Connectivity &amp; Latency</span>
+          <span>5. Connectivity &amp; Latency</span>
         </button>
         <button class="nav-item" data-view="monitor">
-          <span>5. Live Execution Monitor</span>
+          <span>6. Live Execution Monitor</span>
         </button>
         <button class="nav-item" data-view="results">
-          <span>6. Results &amp; Runs</span>
+          <span>7. Results &amp; Runs</span>
         </button>
       </nav>
 
@@ -137,7 +140,83 @@
         </div>
       </section>
 
-      <!-- VIEW 2: PERFORMANCE BENCHMARK (3 SUBTABS: TOOL READINESS, SYNTHETIC, REAL-WORLD + UNIFIED PLAY BAR) -->
+      <!-- VIEW 2: OFFLINE INSTALLER (PORTED FROM game_copy) -->
+      <section class="view" id="view-offline">
+        <div class="card">
+          <div class="section-row">
+            <h2>Trạng thái Client Game (Steam / Riot / Garena)</h2>
+            <button class="btn-secondary" id="btnOfflineRefreshClients">Quét lại Client</button>
+          </div>
+          <div class="inline-controls" style="flex-wrap:wrap;gap:10px;margin-top:8px;">
+            <span class="pill pill-neutral" id="offClientSteam">Steam: ...</span>
+            <span class="pill pill-neutral" id="offClientRiot">Riot Client: ...</span>
+            <span class="pill pill-neutral" id="offClientDelta">Delta Force / Garena: ...</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="subtab-bar" id="offlineSubtabs" style="margin-bottom:14px;">
+            <button class="subtab-btn active" data-offmod="steam">1. Steam Games</button>
+            <button class="subtab-btn" data-offmod="riot">2. Riot Games (LoL / VAL)</button>
+            <button class="subtab-btn" data-offmod="delta">3. Delta Force</button>
+            <button class="subtab-btn" data-offmod="apps">4. Silent Apps (.exe / .msi)</button>
+          </div>
+
+          <div class="alias-bar" style="padding:0;background:transparent;border:none;margin-bottom:12px;">
+            <div class="field-group">
+              <label for="offSourceInput">Thư mục nguồn (Source)</label>
+              <input id="offSourceInput" type="text" placeholder="VD: D:/test/Steam" />
+            </div>
+            <div class="field-group" id="offDestGroup">
+              <label for="offDestInput">Thư mục đích (Destination)</label>
+              <input id="offDestInput" type="text" placeholder="VD: C:/Program Files (x86)/Steam" />
+            </div>
+            <button class="btn-primary" id="btnOfflineScan">Lưu &amp; Quét</button>
+          </div>
+
+          <div style="overflow-x:auto;border:1px solid var(--border);border-radius:8px;margin-bottom:12px;">
+            <table style="width:100%;border-collapse:collapse;font-size:13px;">
+              <thead>
+                <tr style="background:rgba(148,163,184,0.08);text-align:left;">
+                  <th style="padding:8px 10px;width:36px;"><input type="checkbox" id="offSelectAll" /></th>
+                  <th style="padding:8px 10px;">Tên</th>
+                  <th style="padding:8px 10px;width:110px;">Loại</th>
+                  <th style="padding:8px 10px;width:110px;">Dung lượng</th>
+                  <th style="padding:8px 10px;">Chi tiết / Lệnh cài</th>
+                </tr>
+              </thead>
+              <tbody id="offItemsBody">
+                <tr><td colspan="5" style="padding:14px;color:#94a3b8;text-align:center;">Nhập thư mục nguồn và bấm "Lưu &amp; Quét".</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="inline-controls" style="justify-content:space-between;flex-wrap:wrap;gap:10px;">
+            <div class="inline-controls" style="margin:0;">
+              <button class="btn-success" id="btnOfflineStart">Deploy / Cài mục đã chọn</button>
+              <button class="btn-danger" id="btnOfflineCancel">Dừng / Hủy</button>
+            </div>
+            <span class="pill pill-neutral" id="offStatusPill">IDLE</span>
+          </div>
+
+          <div style="margin-top:12px;">
+            <div style="display:flex;justify-content:space-between;font-size:12px;color:#94a3b8;margin-bottom:4px;">
+              <span id="offProgressText">Sẵn sàng.</span>
+              <span id="offProgressStats">0% · 0.0 MB/s · ETA --:--</span>
+            </div>
+            <div style="height:10px;background:rgba(148,163,184,0.16);border-radius:999px;overflow:hidden;">
+              <div id="offProgressFill" style="height:100%;width:0%;background:linear-gradient(90deg,#3b82f6,#22c55e);transition:width 0.2s;"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Offline Deploy Log</h2>
+          <div class="console-box" id="consoleLogOffline"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: PERFORMANCE BENCHMARK (3 SUBTABS: TOOL READINESS, SYNTHETIC, REAL-WORLD + UNIFIED PLAY BAR) -->
       <section class="view" id="view-perf">
         <div class="card run-toolbar" id="sharedRunToolbar">
           <div class="inline-controls">
@@ -341,7 +420,7 @@
       <section class="view" id="view-display">
         <div class="card">
           <div class="section-row">
-            <h2>3. Thiết bị Đo màu (Spyder Colorimeter) &amp; Phần mềm</h2>
+            <h2>4. Thiết bị Đo màu (Spyder Colorimeter) &amp; Phần mềm</h2>
             <div class="inline-controls">
               <span class="pill pill-info" id="spyderStatusPill">Đang quét thiết bị...</span>
               <button class="btn-secondary" id="btnScanSpyder">Quét thiết bị</button>
@@ -407,7 +486,7 @@
       <section class="view" id="view-network">
         <div class="card">
           <div class="section-row">
-            <h2>4. Connectivity, I/O &amp; System Latency Lab</h2>
+            <h2>5. Connectivity, I/O &amp; System Latency Lab</h2>
             <span class="badge badge-warn">Kiến trúc mở — Giai đoạn sau</span>
           </div>
           <p class="pf-detail" style="display:block;font-size:13px;margin-bottom:14px;">
@@ -568,6 +647,6 @@
   <script src="/static/js/vendor/uPlot.iife.min.js"></script>
   <script src="/static/js/charts_uplot.js?v=33"></script>
   <script src="/static/js/log_visualizer.js?v=33"></script>
-  <script src="/static/js/app.js?v=34"></script>
+  <script src="/static/js/app.js?v=35"></script>
 </body>
 </html>

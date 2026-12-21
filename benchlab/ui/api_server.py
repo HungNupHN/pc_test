@@ -26,6 +26,13 @@ from pydantic import BaseModel, Field
 
 from benchlab import __version__
 from benchlab.core.hardware_probe import WindowsHardwareProbe, sanitize_slug
+from benchlab.core.offline_deployer import (
+    OfflineDeployManager,
+    check_installed_clients,
+    load_offline_config,
+    save_offline_config,
+    scan_module as scan_offline_module,
+)
 from benchlab.core.orchestrator import BenchmarkOrchestrator
 from benchlab.core.paths import get_app_root, get_bundle_root
 from benchlab.core.system_tuner import (
@@ -83,6 +90,29 @@ class ApplyUpdateRequest(BaseModel):
     asset_name: Optional[str] = None
     latest_version: Optional[str] = None
     force: bool = False
+
+
+class OfflineConfigRequest(BaseModel):
+    steam_source: Optional[str] = None
+    steam_dest: Optional[str] = None
+    riot_source: Optional[str] = None
+    riot_dest: Optional[str] = None
+    delta_source: Optional[str] = None
+    delta_dest: Optional[str] = None
+    app_source: Optional[str] = None
+
+
+class OfflineScanRequest(BaseModel):
+    module: str  # steam | riot | delta | apps
+    source_dir: str = ""
+    dest_dir: str = ""
+
+
+class OfflineStartRequest(BaseModel):
+    module: str  # steam | riot | delta | apps
+    source_dir: str = ""
+    dest_dir: str = ""
+    selected: List[str] = Field(default_factory=list)
 
 
 class GamingSettings(BaseModel):
@@ -815,6 +845,67 @@ def create_app(mock_mode: bool = True, remote_pin: Optional[str] = None) -> Fast
     @app.get("/api/system/update-check")
     async def api_update_check(mock_latest: Optional[str] = None) -> Dict[str, Any]:
         return await asyncio.to_thread(check_for_updates, __version__, 10.0, mock_latest)
+
+    offline_mgr = OfflineDeployManager(mock_mode=runtime.mock_mode)
+
+    @app.get("/api/offline/config")
+    async def api_offline_config() -> Dict[str, Any]:
+        cfg = load_offline_config()
+        clients = await asyncio.to_thread(
+            check_installed_clients,
+            cfg.get("steam_dest"),
+            cfg.get("riot_dest"),
+            cfg.get("delta_dest"),
+            runtime.mock_mode,
+        )
+        return {"config": cfg, "clients": clients, "status": offline_mgr.get_status()}
+
+    @app.post("/api/offline/config")
+    async def api_offline_save_config(req: OfflineConfigRequest) -> Dict[str, Any]:
+        cfg = save_offline_config(req.model_dump(exclude_none=True))
+        clients = await asyncio.to_thread(
+            check_installed_clients,
+            cfg.get("steam_dest"),
+            cfg.get("riot_dest"),
+            cfg.get("delta_dest"),
+            runtime.mock_mode,
+        )
+        return {"ok": True, "config": cfg, "clients": clients}
+
+    @app.post("/api/offline/scan")
+    async def api_offline_scan(req: OfflineScanRequest) -> Dict[str, Any]:
+        key_map = {
+            "steam": ("steam_source", "steam_dest"),
+            "riot": ("riot_source", "riot_dest"),
+            "delta": ("delta_source", "delta_dest"),
+            "apps": ("app_source", None),
+        }
+        if req.module not in key_map:
+            return {"ok": False, "items": [], "message": f"Module không hợp lệ: {req.module}"}
+        src_key, dst_key = key_map[req.module]
+        updates: Dict[str, str] = {src_key: req.source_dir}
+        if dst_key and req.dest_dir:
+            updates[dst_key] = req.dest_dir
+        save_offline_config(updates)
+        try:
+            items = await asyncio.to_thread(scan_offline_module, req.module, req.source_dir, runtime.mock_mode)
+            return {"ok": True, "module": req.module, "items": items}
+        except Exception as exc:
+            err = str(exc).strip() or type(exc).__name__
+            return {"ok": False, "module": req.module, "items": [], "message": err}
+
+    @app.post("/api/offline/start")
+    async def api_offline_start(req: OfflineStartRequest) -> Dict[str, Any]:
+        return offline_mgr.start(req.module, req.source_dir, req.dest_dir, req.selected)
+
+    @app.post("/api/offline/cancel")
+    async def api_offline_cancel() -> Dict[str, Any]:
+        ok = offline_mgr.cancel()
+        return {"ok": ok, "status": offline_mgr.get_status()}
+
+    @app.get("/api/offline/status")
+    async def api_offline_status() -> Dict[str, Any]:
+        return offline_mgr.get_status()
 
     @app.post("/api/system/update-apply")
     async def api_update_apply(req: ApplyUpdateRequest = ApplyUpdateRequest()) -> Dict[str, Any]:
