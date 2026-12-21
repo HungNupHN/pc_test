@@ -30,7 +30,13 @@ INSTALL_RECIPES: Dict[str, Dict[str, Any]] = {
     "furmark2": {"type": "winget", "winget_id": "Geeks3D.FurMark.2", "label": "FurMark 2"},
     "blender": {"type": "winget", "winget_id": "BlenderFoundation.Blender", "label": "Blender"},
     "ffmpeg": {"type": "winget", "winget_id": "Gyan.FFmpeg", "label": "FFmpeg"},
-    "lhm": {"type": "winget", "winget_id": "LibreHardwareMonitor.LibreHardwareMonitor", "label": "LibreHardwareMonitor"},
+    "lhm": {
+        "type": "ps_github_zip",
+        "repo": "LibreHardwareMonitor/LibreHardwareMonitor",
+        "asset_pattern": r"^LibreHardwareMonitor\.zip$",
+        "dest_dir": "lhm",
+        "label": "LibreHardwareMonitor",
+    },
     "fio": {
         "type": "ps_github_msi_or_zip",
         "repo": "axboe/fio",
@@ -239,6 +245,16 @@ async def _run_powershell(
     return rc or 0, "\n".join(lines).strip()
 
 
+def _is_noisy_winget_line(text: str) -> bool:
+    """Filter out winget progress bars and spinner-only frames from UI logs."""
+    if not text:
+        return True
+    if "█" in text or "▒" in text:
+        return True
+    stripped = text.replace("-", "").replace("\\", "").replace("|", "").replace("/", "").strip()
+    return not stripped
+
+
 async def install_tool(
     tool_id: str,
     mock_mode: bool,
@@ -299,8 +315,9 @@ async def install_tool(
             os.startfile(str(exe_tmp))
             return {"ok": True, "tool_id": tool_id, "opened_external": True, "message": "Đã mở bộ cài RevoltG."}
         except Exception as exc:
-            await log_cb("ERROR", f"Tải/cài {label} thất bại: {exc}")
-            return {"ok": False, "tool_id": tool_id, "message": str(exc)}
+            err_msg = str(exc).strip() or type(exc).__name__
+            await log_cb("ERROR", f"Tải/cài {label} thất bại: {err_msg}")
+            return {"ok": False, "tool_id": tool_id, "message": err_msg}
 
     if rtype == "manual_url":
         url = recipe["url"]
@@ -318,6 +335,7 @@ async def install_tool(
         await log_cb("INFO", f"Đang chạy winget (Always Latest): {winget_id}...")
         cmd = [
             "winget", "install", "--id", winget_id, "-e",
+            "--source", "winget",
             "--silent", "--accept-package-agreements", "--accept-source-agreements",
         ]
         proc = await asyncio.create_subprocess_exec(
@@ -331,7 +349,7 @@ async def install_tool(
             if not line:
                 break
             text = line.decode("utf-8", errors="replace").strip()
-            if text:
+            if text and not _is_noisy_winget_line(text):
                 await log_cb("INFO", f"[{tool_id}] {text}")
         rc = await proc.wait()
         if rc in WINGET_ALREADY_OK:
@@ -345,6 +363,7 @@ async def install_tool(
         await log_cb("INFO", f"Đang cài/cập nhật {label} bản mới nhất qua winget ({winget_id})...")
         cmd = [
             "winget", "install", "-e", "--id", winget_id,
+            "--source", "winget",
             "--silent", "--accept-package-agreements", "--accept-source-agreements",
         ]
         proc = await asyncio.create_subprocess_exec(
@@ -358,7 +377,7 @@ async def install_tool(
             if not line:
                 break
             text = line.decode("utf-8", errors="replace").strip()
-            if text:
+            if text and not _is_noisy_winget_line(text):
                 await log_cb("INFO", f"[{tool_id}] {text}")
         rc = await proc.wait()
         if rc in WINGET_ALREADY_OK:
@@ -529,8 +548,9 @@ async def install_tool(
             os.startfile(str(exe_tmp))
             return {"ok": True, "tool_id": tool_id, "opened_external": True, "message": f"Đã mở bộ cài {label}."}
         except Exception as exc:
-            await log_cb("ERROR", f"Tải/cài {label} thất bại: {exc}")
-            return {"ok": False, "tool_id": tool_id, "message": str(exc)}
+            err_msg = str(exc).strip() or type(exc).__name__
+            await log_cb("ERROR", f"Tải/cài {label} thất bại: {err_msg}")
+            return {"ok": False, "tool_id": tool_id, "message": err_msg}
 
     if rtype == "ps_scrape_msi":
         dest_dir = TOOLS_DIR / recipe["dest_dir"]

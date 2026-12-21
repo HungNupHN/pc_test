@@ -939,10 +939,23 @@ def create_app(mock_mode: bool = True, remote_pin: Optional[str] = None) -> Fast
             time.sleep(0.4)
             if sys.platform == "win32":
                 if getattr(sys, "frozen", False):
+                    import tempfile
+
+                    bat_path = Path(tempfile.gettempdir()) / f"benchlab_restart_{os.getpid()}.bat"
+                    bat_text = "\r\n".join([
+                        "@echo off",
+                        "ping -n 3 127.0.0.1 >nul",
+                        f'start "" "{sys.executable}" --remote',
+                        '(goto) 2>nul & del "%~f0"',
+                        "",
+                    ])
+                    bat_path.write_text(bat_text, encoding="utf-8")
+                    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
                     subprocess.Popen(
-                        ["cmd", "/c", f'ping -n 3 127.0.0.1 >nul & start "" "{sys.executable}" --remote'],
+                        ["cmd", "/c", str(bat_path)],
                         cwd=str(PROJECT_ROOT),
-                        creationflags=0x00000008 | 0x00000200,
+                        creationflags=creationflags,
+                        close_fds=True,
                     )
                 else:
                     spawn_code = (
